@@ -23,7 +23,8 @@ jobs:
         run: |
           version=${GITHUB_REF_NAME#v}
           ! grep -LF "$version" Cargo.toml libs/platform/linux/{abi,ebpf}/Cargo.toml \
-            frontend/apps/desktop/nsh.json integrations/omarchy/dev.wayline.bar/manifest.json \
+            frontend/apps/desktop/nsh.json frontend/apps/desktop/ext/wayline-native/Cargo.toml \
+            integrations/omarchy/dev.wayline.bar/manifest.json \
             packaging/arch/PKGBUILD | grep .
       - uses: actions/setup-go@v7
         with:
@@ -92,7 +93,11 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_VERSION }}
+      - run: cargo clippy -p wayline-service --all-targets --locked -- -D warnings
       - run: cargo test -p wayline-service --locked
+      - run: python3 tests/macos_capture.py target/debug
+      # It needs a certificate from Apple to be part of the app.
+      - run: python3 packaging/macos_extension.py
       - run: python3 packaging/desktop.py --out out
       - run: python3 tests/desktop.py out
       - uses: actions/upload-artifact@v7
@@ -125,6 +130,24 @@ jobs:
           path: wlbox
           if-no-files-found: error
 
+  # Microsoft has to sign the driver before it can be part of the app.
+  driver:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y clang-tools lld llvm
+      - run: |
+          export PATH="$(llvm-config --bindir):$PATH"
+          python3 packaging/windows_driver.py
+      - uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-driver
+          path: |
+            target/windows-driver/wayline.inf
+            target/windows-driver/wayline.pdb
+            target/windows-driver/wayline.sys
+          if-no-files-found: error
+
   windows:
     needs: wlbox
     runs-on: windows-latest
@@ -139,6 +162,7 @@ jobs:
         with:
           name: wlbox
           path: wlbox
+      - run: cargo clippy -p wayline-service -p wayline-windows-helper --all-targets --locked -- -D warnings
       - name: Test
         run: |
           $env:PATH = "$env:WLBOX_NATIVE_LIB_DIR;$env:PATH"
@@ -160,7 +184,7 @@ jobs:
 
   publish:
     if: github.ref_type == 'tag'
-    needs: [check, linux, macos, windows]
+    needs: [check, linux, macos, driver, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
