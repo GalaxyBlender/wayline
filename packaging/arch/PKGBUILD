@@ -1,5 +1,5 @@
 pkgname=wayline
-pkgver=0.9.0
+pkgver=0.9.1
 pkgrel=1
 pkgdesc='Choose how each Linux app connects to the network'
 arch=('x86_64')
@@ -15,7 +15,9 @@ package() {
   local desktop="${WAYLINE_DESKTOP_BUILD:-$project/.local/desktop-package/WayLine}"
 
   install -Dm755 "$project/target/release/waylined" "$pkgdir/usr/bin/waylined"
-  install -Dm755 "$project/target/release/waylinectl" "$pkgdir/usr/bin/waylinectl"
+  install -Dm755 "$project/target/release/wayline-ctl" "$pkgdir/usr/bin/wayline-ctl"
+  # The name before 0.9.1. Copies of the bar widget and scripts may still use it.
+  ln -s wayline-ctl "$pkgdir/usr/bin/waylinectl"
   install -Dm755 "$project/target/release/wayline-linux-helper" "$pkgdir/usr/lib/wayline/wayline-linux-helper"
   install -Dm644 "$project/libs/platform/linux/ebpf/target/bpfel-unknown-none/release/wayline-ebpf" "$pkgdir/usr/lib/wayline/wayline-ebpf"
   install -Dm755 "$desktop/WayLine" "$pkgdir/usr/lib/wayline/WayLine"

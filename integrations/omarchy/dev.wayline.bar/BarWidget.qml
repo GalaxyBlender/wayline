@@ -38,7 +38,7 @@ Ui.BarWidget {
     if (action.running) return
     failure = ""
     switchingProfile = args[0] === "switch" ? String(args[1]) : ""
-    action.command = ["waylinectl"].concat(args)
+    action.command = ["wayline-ctl"].concat(args)
     action.running = true
   }
   function accept(text) {
@@ -68,7 +68,7 @@ Ui.BarWidget {
   }
   Process {
     id: poll
-    command: ["waylinectl", "summary"]
+    command: ["wayline-ctl", "summary"]
     stdout: StdioCollector { onStreamFinished: root.accept(text) }
   }
   Process {

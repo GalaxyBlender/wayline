@@ -1,5 +1,5 @@
 //! The control protocol: requests from the desktop app, the bar widget and
-//! `waylinectl`, and the replies to them.
+//! `wayline-ctl`, and the replies to them.
 
 use crate::{
     capture::bypasses_loopback,

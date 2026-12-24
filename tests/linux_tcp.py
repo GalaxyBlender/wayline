@@ -331,7 +331,7 @@ def run(bin_dir, obj, uid, gid, testpeer=None):
         def ctl(op, *, expect_ok=True, **fields):
             request = json.dumps({"v": 1, "op": op, **fields})
             res = subprocess.run(
-                user + [bin_dir / "waylinectl", "request"],
+                user + [bin_dir / "wayline-ctl", "request"],
                 check=False,
                 env=env,
                 input=request,

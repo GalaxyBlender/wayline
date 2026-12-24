@@ -40,7 +40,7 @@ def main():
     shutil.rmtree(programs, ignore_errors=True)
     licenses = programs / "licenses"
     licenses.mkdir(parents=True)
-    for name in ("waylined", "waylinectl"):
+    for name in ("waylined", "wayline-ctl"):
         shutil.copy2(ROOT / "target" / "release" / f"{name}{suffix}", programs)
     if target == "windows":
         shutil.copy2(Path(os.environ["WLBOX_NATIVE_LIB_DIR"]) / "wlbox.dll", programs)

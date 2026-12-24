@@ -17,10 +17,10 @@ PROGRAMS = {
 }
 
 
-def summary(waylinectl):
+def summary(ctl):
     """The service's reply, or None while there is no service."""
     result = subprocess.run(
-        [waylinectl, "--instance", INSTANCE, "summary"], capture_output=True, text=True
+        [ctl, "--instance", INSTANCE, "summary"], capture_output=True, text=True
     )
     return json.loads(result.stdout)["data"] if result.returncode == 0 else None
 
@@ -36,19 +36,19 @@ def wait_until(condition, message, seconds=60):
 def main():
     output = Path(sys.argv[1]).resolve()
     program = output / PROGRAMS[sys.platform]
-    waylinectl = next(output.rglob("waylinectl*"))
-    assert summary(waylinectl) is None, "The test service is already running"
+    ctl = next(output.rglob("wayline-ctl*"))
+    assert summary(ctl) is None, "The test service is already running"
 
     app = subprocess.Popen(
         [program], env={**os.environ, "WAYLINE_INSTANCE": INSTANCE}
     )
     try:
-        wait_until(lambda: summary(waylinectl), "The app did not start its service")
-        print(summary(waylinectl))
+        wait_until(lambda: summary(ctl), "The app did not start its service")
+        print(summary(ctl))
     finally:
         app.terminate()
         app.wait(30)
-    wait_until(lambda: not summary(waylinectl), "The service outlived the app")
+    wait_until(lambda: not summary(ctl), "The service outlived the app")
 
 
 if __name__ == "__main__":

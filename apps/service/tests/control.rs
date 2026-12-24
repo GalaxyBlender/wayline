@@ -427,7 +427,7 @@ impl Scratch {
 
     fn request(&self, value: Value) -> anyhow::Result<Value> {
         let mut cli = self
-            .command(env!("CARGO_BIN_EXE_waylinectl"), "waylinectl")
+            .command(env!("CARGO_BIN_EXE_wayline-ctl"), "wayline-ctl")
             .arg("request")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

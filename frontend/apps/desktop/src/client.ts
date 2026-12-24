@@ -88,7 +88,7 @@ const children = new Set<ChildProcess>();
 let service: ChildProcess | null = null;
 let held = false;
 
-function run(program: "waylinectl" | "waylined", args: string[], options: SpawnOptions) {
+function run(program: "wayline-ctl" | "waylined", args: string[], options: SpawnOptions) {
   const command = bundled ? `asset:/bin/${platform.os}/${program}${platform.os === "windows" ? ".exe" : ""}` : program;
   const instance = process.env.WAYLINE_INSTANCE;
   const child = process.spawn(command, instance ? ["--instance", instance, ...args] : args, options);
@@ -143,12 +143,12 @@ export async function snapshot(): Promise<Snapshot> {
 
 /** Installs the latest release over the installed Linux package. It opens once this app quits. */
 export function updatePackage() {
-  return reply<{ version: string | null }>(run("waylinectl", ["update", "--reopen"], {}));
+  return reply<{ version: string | null }>(run("wayline-ctl", ["update", "--reopen"], {}));
 }
 
 export function request<T>(op: string, fields: Record<string, unknown> = {}): Promise<T> {
   if (held) return Promise.reject(new RequestError("WayLine is being updated", "offline"));
-  return reply(run("waylinectl", ["request"], { stdin: "pipe", timeoutMs: 23000 }), JSON.stringify({ v: 1, op, ...fields }));
+  return reply(run("wayline-ctl", ["request"], { stdin: "pipe", timeoutMs: 23000 }), JSON.stringify({ v: 1, op, ...fields }));
 }
 
 function reply<T>(child: ChildProcess, input?: string): Promise<T> {

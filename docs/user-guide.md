@@ -100,7 +100,7 @@ Choose a provider or enter your own HTTPS endpoint. Under **Advanced options**, 
 
 Applications that use their own encrypted DNS can hide the destination name from WayLine, so rules for domains may not match them.
 
-Some kernels don't support capturing lookups through systemd-resolved. `waylinectl summary` then shows `"native_dns":false` while routing is running. Start an application with `waylinectl launch <command>` to make its lookups use port 53 instead. This needs the `bubblewrap` package.
+Some kernels don't support capturing lookups through systemd-resolved. `wayline-ctl summary` then shows `"native_dns":false` while routing is running. Start an application with `wayline-ctl launch <command>` to make its lookups use port 53 instead. This needs the `bubblewrap` package.
 
 ## Omarchy top bar
 
@@ -119,12 +119,12 @@ Click the WayLine icon to open the panel.
 
 | Command | What it does |
 | --- | --- |
-| `waylinectl summary` | Shows the state, the active profile, and traffic totals |
-| `waylinectl snapshot` | Also shows connections and the configuration |
-| `waylinectl start`, `stop` | Starts or stops routing |
-| `waylinectl pause`, `resume` | Pauses or resumes routing |
-| `waylinectl launch <command>` | Starts an application with [DNS on port 53](#dns) |
-| `waylinectl update` | [Installs the latest release](#update) |
+| `wayline-ctl summary` | Shows the state, the active profile, and traffic totals |
+| `wayline-ctl snapshot` | Also shows connections and the configuration |
+| `wayline-ctl start`, `stop` | Starts or stops routing |
+| `wayline-ctl pause`, `resume` | Pauses or resumes routing |
+| `wayline-ctl launch <command>` | Starts an application with [DNS on port 53](#dns) |
+| `wayline-ctl update` | [Installs the latest release](#update) |
 
 The output is JSON. To send any other request, see the [control protocol](architecture.md#control-protocol).
 
@@ -136,7 +136,7 @@ The output is JSON. To send any other request, see the [control protocol](archit
 
 ## Update
 
-WayLine checks GitHub for a new version when it starts and once a day. A dot next to **Settings** shows that there is one. Choose **Settings → Updates → Update now** to install it. You can also run `waylinectl update` on Linux.
+WayLine checks GitHub for a new version when it starts and once a day. A dot next to **Settings** shows that there is one. Choose **Settings → Updates → Update now** to install it. You can also run `wayline-ctl update` on Linux.
 
 The update restarts WayLine and closes current connections. For a moment, new connections take their usual route. On Linux, your system asks for your password, and routing continues afterwards if it was on.
 

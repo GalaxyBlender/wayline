@@ -1653,7 +1653,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-linux-abi"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aya",
  "serde",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-linux-helper"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "aya",
@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-policy"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "base64",
  "serde",
@@ -1687,7 +1687,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-service"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "anyhow",
  "clap",

@@ -4,16 +4,16 @@
 
 ```text
 desktop app ──┐
-bar widget  ──┼── waylinectl ── control socket ── waylined ── libbox ── proxies
-command line ─┘                                      │
-                                               capture socket
-                                                     │
-                                           wayline-linux-helper ── eBPF programs
+bar widget  ──┼── wayline-ctl ── control socket ── waylined ── libbox ── proxies
+command line ─┘                                       │
+                                                capture socket
+                                                      │
+                                            wayline-linux-helper ── eBPF programs
 ```
 
 - **`waylined`** runs as your user. It holds the configuration, decides the route of each connection, and relays it.
 - **`wayline-linux-helper`** runs as root and does one job: it attaches the eBPF programs to one user's cgroup and tells `waylined` where a captured connection was going. It never sees rules, proxies, or credentials.
-- **`waylinectl`** sends requests to `waylined`. The desktop app and the bar widget use it too.
+- **`wayline-ctl`** sends requests to `waylined`. The desktop app and the bar widget use it too.
 - **The desktop app** starts its own `waylined` on Windows and macOS and stops it when you quit. On Linux, systemd runs the service.
 - **[WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox)** runs inside `waylined` and makes every proxied connection. It is a separate project that other applications can use.
 
@@ -21,7 +21,7 @@ command line ─┘                                      │
 
 | Path | Contents |
 | --- | --- |
-| `apps/service/` | `waylined` and `waylinectl` |
+| `apps/service/` | `waylined` and `wayline-ctl` |
 | `apps/linux-helper/` | The privileged helper, and the hook for the system resolver |
 | `libs/policy/` | Configuration, rules, and list parsing, with no platform code |
 | `libs/platform/linux/abi/` | Data layouts and the protocol shared by the helper, the service, and eBPF |
@@ -69,7 +69,7 @@ Most protocols other than SOCKS5, HTTP CONNECT, and Trojan can't signal the end 
 
 ## DNS
 
-WayLine captures DNS over TCP and UDP on port 53. Where the kernel supports it, a hook on Unix sockets also covers lookups through systemd-resolved, without changing the system's resolver settings. `waylinectl summary` reports this as `native_dns`.
+WayLine captures DNS over TCP and UDP on port 53. Where the kernel supports it, a hook on Unix sockets also covers lookups through systemd-resolved, without changing the system's resolver settings. `wayline-ctl summary` reports this as `native_dns`.
 
 **Temporary addresses.** When a rule might send a name to a proxy that looks up domains, WayLine answers the lookup with a temporary address. It recognizes the address when the application connects, and passes the original name to the proxy. A process shares these addresses with the workers it started from the same executable.
 
@@ -84,14 +84,14 @@ Applications with their own encrypted DNS can hide names from WayLine.
 Each release has a `latest.json` with the version and the digest of every package, signed with a key that only the release workflow has. The desktop app contains the public key and refuses anything else.
 
 - **Windows and macOS:** the app stops its service, replaces itself, and restarts. This is NSH's [updater](https://nsh.dev/docs/app-updates).
-- **Linux:** the package belongs to the system, so the app runs `waylinectl update`. It checks the same list, then installs the package with `pkexec` and `pacman`, restarts both services, and starts routing again if it was on.
+- **Linux:** the package belongs to the system, so the app runs `wayline-ctl update`. It checks the same list, then installs the package with `pkexec` and `pacman`, restarts both services, and starts routing again if it was on.
 
 ## Control protocol
 
 Requests and replies are single lines of JSON over a Unix socket, or a named pipe on Windows. Only the same user can connect.
 
 ```sh
-echo '{"v":1,"op":"summary"}' | waylinectl request
+echo '{"v":1,"op":"summary"}' | wayline-ctl request
 ```
 
 - `v` is the protocol version, and `op` is one of the requests in `control.rs`.

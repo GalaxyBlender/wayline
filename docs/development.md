@@ -61,10 +61,10 @@ A named instance has its own socket and configuration, so it doesn't touch your 
 
 ```sh
 target/debug/waylined --instance check --config /tmp/wayline-check/config.json
-target/debug/waylinectl --instance check summary
+target/debug/wayline-ctl --instance check summary
 ```
 
-To use it from the desktop app, set `WAYLINE_INSTANCE=check` and put the built `waylinectl` on `PATH`. A named instance captures connections only if you pass `--helper` with the path of a helper's socket.
+To use it from the desktop app, set `WAYLINE_INSTANCE=check` and put the built `wayline-ctl` on `PATH`. A named instance captures connections only if you pass `--helper` with the path of a helper's socket.
 
 To test the interface, run `nsh test App.tsx --target linux` from `frontend/apps/desktop` with the same variables, and pass the steps on standard input.
 
@@ -104,7 +104,7 @@ Then check that the app starts its service and that the service ends with it:
 python3 tests/desktop.py .local/desktop
 ```
 
-`nsh run` doesn't start the service. Start `waylined` yourself and put `waylinectl` on `PATH`.
+`nsh run` doesn't start the service. Start `waylined` yourself and put `wayline-ctl` on `PATH`.
 
 ## Release
 
