@@ -1,5 +1,5 @@
 pkgname=wayline
-pkgver=0.8.0
+pkgver=0.8.1
 pkgrel=1
 pkgdesc='Choose how each Linux app connects to the network'
 arch=('x86_64')

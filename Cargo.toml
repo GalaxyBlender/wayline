@@ -9,7 +9,7 @@ edition = "2024"
 license = "GPL-3.0-or-later"
 publish = false
 repository = "https://github.com/GalaxyBlender/wayline"
-version = "0.8.0"
+version = "0.8.1"
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

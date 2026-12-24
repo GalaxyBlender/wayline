@@ -29,7 +29,7 @@ Windows 和 macOS 目前只有应用和服务的开发版本，还不能接管�
 目前没有预编译的安装包。请先[构建 Arch 软件包](docs/development.md#build-the-arch-package)（英文），再安装并为你的账户启动服务：
 
 ```sh
-sudo pacman -U .local/wayline-0.8.0-1-x86_64.pkg.tar.zst
+sudo pacman -U .local/wayline-0.8.1-1-x86_64.pkg.tar.zst
 systemctl --user enable --now waylined.service
 sudo systemctl enable --now "wayline-capture@$(id -u).service"
 ```

@@ -29,7 +29,7 @@ Windows and macOS have development builds of the app and service, but they can't
 There are no prebuilt packages yet. First [build the Arch package](docs/development.md#build-the-arch-package), then install it and start the services for your account:
 
 ```sh
-sudo pacman -U .local/wayline-0.8.0-1-x86_64.pkg.tar.zst
+sudo pacman -U .local/wayline-0.8.1-1-x86_64.pkg.tar.zst
 systemctl --user enable --now waylined.service
 sudo systemctl enable --now "wayline-capture@$(id -u).service"
 ```
