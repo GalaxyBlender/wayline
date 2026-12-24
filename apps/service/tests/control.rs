@@ -4,6 +4,7 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Child, Command, Stdio},
+    sync::atomic::{AtomicU8, Ordering},
     thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -393,8 +394,11 @@ struct Scratch {
 
 impl Scratch {
     fn new() -> Self {
+        // Tests start together, and some clocks give them the same time.
+        static COUNT: AtomicU8 = AtomicU8::new(0);
+        let count = COUNT.fetch_add(1, Ordering::Relaxed);
         let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        let name = format!("t{:016x}", time.as_nanos() as u64);
+        let name = format!("t{:016x}{count:02x}", time.as_nanos() as u64);
         let directory = env::temp_dir().join(format!("wayline-{name}"));
         fs::create_dir(&directory).unwrap();
         Self { name, directory }
