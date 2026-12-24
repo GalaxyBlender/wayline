@@ -80,7 +80,7 @@ This changes `Cargo.lock`. Don't commit that change. When the libbox change is r
 
 ## Windows and macOS
 
-The service, the command line, and the desktop app run on Windows and macOS, but capture isn't available there. You can edit the configuration and preview rules. The service hasn't been tested with libbox on either system.
+The service, the command line, and the desktop app run on Windows and macOS, but capture isn't available there. You can edit the configuration and preview rules.
 
 Build and test without the Linux helper:
 
@@ -90,15 +90,21 @@ cargo test -p wayline-service --locked
 
 On Windows, first [build the libbox DLL](https://github.com/GalaxyBlender/wayline-libbox/blob/master/docs/platforms.md#windows) and set `WLBOX_NATIVE_LIB_DIR` to its directory.
 
-To build a desktop bundle, run this on the target system. The output directory must not exist yet.
+To build the app with the service inside, run this on the target system:
 
 ```sh
-python3 packaging/desktop.py --out .local/desktop-dev
+python3 packaging/desktop.py --out .local/desktop
 ```
 
-You need Rust, NSH, and Python 3, with the Xcode command-line tools on macOS or the Visual Studio C++ Build Tools and a Windows SDK on Windows. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder and `WayLine.zip`. To use service binaries you built earlier, add `--bin-dir`.
+You need Rust, NSH, and Python 3, with Go and the Xcode command-line tools on macOS, or the Visual Studio C++ Build Tools and Inno Setup 6 on Windows. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder, a ZIP file, and an installer.
 
-The bundle starts its own service if none is running, and the service keeps running after you close the window.
+Then check that the app starts its service and that the service ends with it:
+
+```sh
+python3 tests/desktop.py .local/desktop
+```
+
+`nsh run` doesn't start the service. Start `waylined` yourself and put `waylinectl` on `PATH`.
 
 ## Release
 
@@ -109,6 +115,22 @@ Set the version in all of these files:
 - `frontend/apps/desktop/nsh.json`
 - `integrations/omarchy/dev.wayline.bar/manifest.json`
 - `packaging/arch/PKGBUILD`
-- The package name in both READMEs
 
-Then build once without `--locked` in the root and in `libs/platform/linux/ebpf` to update both `Cargo.lock` files.
+Build once without `--locked` in the root and in `libs/platform/linux/ebpf` to update both `Cargo.lock` files, then commit and push. To try the packages first, run the **Release** workflow by hand. It builds everything without publishing.
+
+Then push an annotated tag. Its message becomes the release notes:
+
+```sh
+git tag -a v1.2.3
+git push origin v1.2.3
+```
+
+[The workflow](../.github/workflows/release.yml) tests and builds the packages, signs the list of updates, and publishes the release. Installed apps find it from then on, so test updates to it from an older version.
+
+GitHub cancels a macOS job when no Mac is free for 15 minutes. Choose **Re-run failed jobs** on the workflow run to continue.
+
+### Signing
+
+- **Updates** are signed with the repository secret `UPDATE_KEY`, made with `nsh keygen`. Its public key is in `nsh.json`. Keep a copy of the secret key: without it, installed apps refuse every later release.
+- **The macOS app** has an ad hoc signature, so users have to allow it once. To avoid that, join the Apple Developer Program, sign with a Developer ID certificate, and notarize the app ([guide](https://nsh.dev/docs/packaging#sign-notarize-and-distribute)).
+- **The Windows installer** has no signature, which SmartScreen warns about.

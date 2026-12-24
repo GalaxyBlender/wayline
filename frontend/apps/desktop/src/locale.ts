@@ -303,6 +303,17 @@ export const strings = {
   closeEditor: ["Discard changes", "放弃更改", "捨棄變更"],
   unsaved: ["Leave this editor? Unsaved changes will be discarded.", "要离开编辑器吗？未保存的更改将丢失。", "要離開編輯器嗎？未儲存的變更將遺失。"],
   keepEditing: ["Keep editing", "继续编辑", "繼續編輯"],
+  updates: ["Updates", "更新", "更新"],
+  checkUpdates: ["Check for updates", "检查更新", "檢查更新"],
+  checkingUpdates: ["Checking for updates…", "正在检查更新…", "正在檢查更新…"],
+  upToDate: ["WayLine is up to date.", "已是最新版本。", "已是最新版本。"],
+  updateCheckFailed: ["Couldn’t check for updates. Try again later.", "无法检查更新，请稍后重试。", "無法檢查更新，請稍後再試。"],
+  updateAvailable: ["A new version is available", "有新版本", "有新版本"],
+  updateRestarts: ["WayLine restarts to update, which closes current connections.", "更新时会重启 WayLine，当前连接会中断。", "更新時會重新啟動 WayLine，目前的連線會中斷。"],
+  updating: ["Updating…", "正在更新…", "正在更新…"],
+  updateFailed: ["The update failed. Try again, or download the new version from the release page.", "更新失败。请重试，或从发布页面下载新版本。", "更新失敗。請再試一次，或從發布頁面下載新版本。"],
+  whatsNew: ["What’s new", "更新内容", "更新內容"],
+  view: ["View", "查看", "檢視"],
 } as const;
 
 export type Key = keyof typeof strings;

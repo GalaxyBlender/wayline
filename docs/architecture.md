@@ -14,20 +14,21 @@ command line ─┘                                      │
 - **`waylined`** runs as your user. It holds the configuration, decides the route of each connection, and relays it.
 - **`wayline-linux-helper`** runs as root and does one job: it attaches the eBPF programs to one user's cgroup and tells `waylined` where a captured connection was going. It never sees rules, proxies, or credentials.
 - **`waylinectl`** sends requests to `waylined`. The desktop app and the bar widget use it too.
+- **The desktop app** starts its own `waylined` on Windows and macOS and stops it when you quit. On Linux, systemd runs the service.
 - **[WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox)** runs inside `waylined` and makes every proxied connection. It is a separate project that other applications can use.
 
 ## Source layout
 
 | Path | Contents |
 | --- | --- |
-| `apps/service/` | `waylined`, `waylinectl`, and the launcher for desktop bundles |
+| `apps/service/` | `waylined` and `waylinectl` |
 | `apps/linux-helper/` | The privileged helper, and the hook for the system resolver |
 | `libs/policy/` | Configuration, rules, and list parsing, with no platform code |
 | `libs/platform/linux/abi/` | Data layouts and the protocol shared by the helper, the service, and eBPF |
 | `libs/platform/linux/ebpf/` | The eBPF programs, in their own workspace |
 | `frontend/apps/desktop/` | The desktop app, built with [NSH](https://nsh.dev/) |
 | `integrations/` | The Omarchy bar widget and the systemd units |
-| `packaging/` | The Arch package, and development bundles for Windows and macOS |
+| `packaging/` | The Arch package, the apps for Windows and macOS, and the text of a release |
 
 Inside `apps/service/src/`, each module uses only those below it:
 
@@ -77,6 +78,13 @@ WayLine captures DNS over TCP and UDP on port 53. Where the kernel supports it, 
 **Second check on connect.** A lookup doesn't reveal the port or protocol of the connection that follows. WayLine evaluates the rules again when the application connects. If an earlier IP rule could change the result, it looks up the real address and evaluates all rules with it. If the name has to go to a proxy instead, the connection fails with an error, because a local lookup would reveal the name.
 
 Applications with their own encrypted DNS can hide names from WayLine.
+
+## Updates
+
+Each release has a `latest.json` with the version and the digest of every package, signed with a key that only the release workflow has. The desktop app contains the public key and refuses anything else.
+
+- **Windows and macOS:** the app stops its service, replaces itself, and restarts. This is NSH's [updater](https://nsh.dev/docs/app-updates).
+- **Linux:** the package belongs to the system, so the app runs `waylinectl update`. It checks the same list, then installs the package with `pkexec` and `pacman`, restarts both services, and starts routing again if it was on.
 
 ## Control protocol
 

@@ -15,6 +15,7 @@ WayLine 让你决定每个 Linux 应用如何联网：浏览器走代理，其�
 - **支持多种代理协议。** SOCKS5、HTTP CONNECT、Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria、Hysteria2、TUIC、Snell 和 SSH。粘贴分享链接或手动填写即可添加。
 - **配置和订阅。** 分开保存多组代理和规则，并通过订阅链接更新代理。
 - **不会悄悄改为直连。** 代理出错时，连接会直接失败，不会绕过代理。
+- **应用内更新。** 一键安装新版本，安装前会校验签名。
 - **融入桌面。** 界面支持英文、简体中文和繁体中文。在 Omarchy 上可以跟随系统主题，并提供可选的顶栏组件。
 
 ## 环境要求
@@ -22,17 +23,37 @@ WayLine 让你决定每个 Linux 应用如何联网：浏览器走代理，其�
 - x86-64 上的 Omarchy 或 Arch Linux
 - cgroup v2，以及支持 eBPF 的内核。WayLine 在 Linux 7.3 上测试。
 
-Windows 和 macOS 目前只有应用和服务的开发版本，还不能接管连接。
+另外提供 Windows 10 及以上、macOS 14 及以上的安装包，目前可以编辑配置和预览规则，还不能分流连接。
 
 ## 安装
 
-目前没有预编译的安装包。请先[构建 Arch 软件包](docs/development.md#build-the-arch-package)（英文），再安装并为你的账户启动服务：
+### Omarchy 和 Arch Linux
+
+从[最新版本](https://github.com/GalaxyBlender/wayline/releases/latest)下载 `.pkg.tar.zst` 文件，在下载目录中安装，并为你的账户启动服务：
 
 ```sh
-sudo pacman -U .local/wayline-0.8.1-1-x86_64.pkg.tar.zst
+sudo pacman -U wayline-*-x86_64.pkg.tar.zst
 systemctl --user enable --now waylined.service
 sudo systemctl enable --now "wayline-capture@$(id -u).service"
 ```
+
+### macOS
+
+从[最新版本](https://github.com/GalaxyBlender/wayline/releases/latest)下载安装包：Apple 芯片选 `macos-aarch64`，Intel 选 `macos-x86_64`。打开后，把 WayLine 移到**应用程序**文件夹。
+
+应用没有使用 Apple 开发者账号签名，第一次打开时会被 macOS 拦截。先在“终端”中运行以下命令放行，再打开应用：
+
+```sh
+xattr -dr com.apple.quarantine /Applications/WayLine.app
+```
+
+### Windows
+
+从[最新版本](https://github.com/GalaxyBlender/wayline/releases/latest)下载并运行 `setup.exe` 文件。安装程序没有签名，如果出现 SmartScreen 提示，请选择**更多信息 → 仍要运行**。
+
+### 更新
+
+WayLine 启动时会通过 GitHub 检查新版本，之后每天检查一次。在**设置 → 更新**中点击**立即更新**即可安装。
 
 ## 开始使用
 
@@ -49,7 +70,7 @@ sudo systemctl enable --now "wayline-capture@$(id -u).service"
 
 - [用户指南](docs/user-guide.md)：配置、规则、DNS、顶栏组件、命令行、更新和卸载
 - [架构](docs/architecture.md)：各个进程、接管连接的方式，以及 DNS 和路由的设计
-- [开发](docs/development.md)：构建、测试和打包
+- [开发](docs/development.md)：构建、测试、打包和发布
 
 ## 参与贡献
 

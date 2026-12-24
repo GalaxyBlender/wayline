@@ -1,7 +1,7 @@
 import { batch, cleanup, effect, Image, locale, mount, platform, setColorScheme, signal, Text, View, windowSize, type JSX } from "nsh";
 import { Application, Window } from "nsh/desktop";
 import process from "process";
-import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuTrigger, Toaster } from "nsh-shadcn";
+import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuTrigger, toast, Toaster } from "nsh-shadcn";
 import { Icon } from "nsh-icon";
 import { Activity, GitBranch, Pause, Play, Power, Server, Settings as SettingsIcon } from "nsh-icon-lucide";
 import { request, RequestError, snapshot, type Config, type Failure, type Snapshot } from "./src/client";
@@ -13,6 +13,7 @@ import { Proxies } from "./src/proxies";
 import { Rules } from "./src/rules";
 import { Settings } from "./src/settings";
 import { Confirm, sidebarWidth, type Model } from "./src/ui";
+import { createUpdates } from "./src/updates";
 import { Hint, NetworkArt } from "./src/visuals";
 import appIcon from "./wayline.png";
 
@@ -129,6 +130,14 @@ function WayLine() {
     const phase = engine();
     void run(phase === "running" ? "pause" : phase === "paused" ? "resume" : "start");
   };
+  const updates = createUpdates();
+  let announced: string | undefined;
+  effect(() => {
+    const version = updates.available()?.version;
+    if (!version || version === announced) return;
+    announced = version;
+    if (page() !== "settings") toast(`${t("updateAvailable")} · ${version}`, { duration: 10_000, action: { label: t("view"), onClick: () => choose("settings") } });
+  });
   effect(() => {
     const value = config()?.theme;
     const adapted = omarchy && value === "omarchy";
@@ -137,7 +146,7 @@ function WayLine() {
   });
   void refresh();
   const timer = setInterval(() => void refresh(), 1000);
-  cleanup(() => { alive = false; clearInterval(timer); endAppearance(); });
+  cleanup(() => { alive = false; clearInterval(timer); updates.stop(); endAppearance(); });
 
   const renderNav = (vertical: boolean) => <View class={vertical ? "gap-1.5" : "flex-row gap-1"}>
     <Each of={pages} key={(item) => item.id}>{(item) => {
@@ -148,6 +157,7 @@ function WayLine() {
         onPress={() => choose(item().id)}>
         <Icon icon={item().icon} size={vertical ? 18 : 15} strokeWidth={1.8} class={tone()} />
         <Text class={`${tone()} ${selected() ? "font-semibold" : "font-medium"} ${vertical ? "text-sm" : "text-[13px]"}`}>{t(item().id)}</Text>
+        <If when={item().id === "settings" && updates.available()}><View class={`h-2 w-2 rounded-full bg-primary ${vertical ? "ml-auto" : ""}`} /></If>
       </View>;
     }}</Each>
   </View>;
@@ -221,7 +231,7 @@ function WayLine() {
       <If when={page() === "connections"}><Connections model={model} rates={rates} go={choose} start={primary} /></If>
       <If when={page() === "rules"}><Rules model={model} /></If>
       <If when={page() === "proxies"}><Proxies model={model} /></If>
-      <If when={page() === "settings"}><Settings model={model} omarchy={omarchy} /></If>
+      <If when={page() === "settings"}><Settings model={model} updates={updates} omarchy={omarchy} /></If>
       <If when={page() === "profiles"}><Profiles model={model} back={() => choose(lastPage())} /></If>
     </View>
     <Each of={editor() ? [editor()!] : []} key={(item) => item}>

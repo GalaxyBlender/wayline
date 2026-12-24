@@ -124,6 +124,7 @@ Click the WayLine icon to open the panel.
 | `waylinectl start`, `stop` | Starts or stops routing |
 | `waylinectl pause`, `resume` | Pauses or resumes routing |
 | `waylinectl launch <command>` | Starts an application with [DNS on port 53](#dns) |
+| `waylinectl update` | [Installs the latest release](#update) |
 
 The output is JSON. To send any other request, see the [control protocol](architecture.md#control-protocol).
 
@@ -135,14 +136,19 @@ The output is JSON. To send any other request, see the [control protocol](archit
 
 ## Update
 
-Stop routing and close the WayLine window, then install the new package with `sudo pacman -U`. Restart the capture helper first, then the user service:
+WayLine checks GitHub for a new version when it starts and once a day. A dot next to **Settings** shows that there is one. Choose **Settings → Updates → Update now** to install it. You can also run `waylinectl update` on Linux.
+
+The update restarts WayLine and closes current connections. For a moment, new connections take their usual route. On Linux, your system asks for your password, and routing continues afterwards if it was on.
+
+To update by hand, install the new package, then restart the capture helper and the user service in this order:
 
 ```sh
+sudo pacman -U wayline-*-x86_64.pkg.tar.zst
 sudo systemctl restart "wayline-capture@$(id -u).service"
 systemctl --user restart waylined.service
 ```
 
-Open WayLine and press the power button to start routing again. If you use the Omarchy widget, run its [setup commands](#omarchy-top-bar) again to copy the new version.
+Then press the power button to start routing again. If you use the Omarchy widget, run its [setup commands](#omarchy-top-bar) again to copy the new version.
 
 ## Uninstall
 

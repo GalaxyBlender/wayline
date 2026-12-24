@@ -1,4 +1,5 @@
-import process from "process";
+import { appInfo, platform } from "nsh";
+import process, { type ChildProcess, type SpawnOptions } from "process";
 import type { Key } from "./locale";
 
 export type Named = { id: string; name: string };
@@ -75,15 +76,47 @@ const failures = {
 
 export class RequestError extends Error {
   readonly failure: Failure;
-  constructor(message: string, code: string) {
+  constructor(message: string, readonly code: string) {
     super(message);
     this.failure = failures[code as keyof typeof failures] ?? "actionFailed";
   }
 }
 
-function argumentsFor(command: string): string[] {
+// The apps for macOS and Windows carry the service, which runs as long as they do.
+const bundled = platform.os !== "linux" && !appInfo().development;
+const children = new Set<ChildProcess>();
+let service: ChildProcess | null = null;
+let held = false;
+
+function run(program: "waylinectl" | "waylined", args: string[], options: SpawnOptions) {
+  const command = bundled ? `asset:/bin/${platform.os}/${program}${platform.os === "windows" ? ".exe" : ""}` : program;
   const instance = process.env.WAYLINE_INSTANCE;
-  return instance ? ["--instance", instance, command] : [command];
+  const child = process.spawn(command, instance ? ["--instance", instance, ...args] : args, options);
+  children.add(child);
+  child.on("exit", () => children.delete(child));
+  return child;
+}
+
+function startService() {
+  if (service) return;
+  const child = run("waylined", ["--attached"], { stdin: "pipe", lines: true });
+  service = child;
+  child.on("stderr", (line) => console.log(line));
+  child.on("exit", () => { service = null; });
+}
+
+/** Runs `work` with none of the app's programs running, so that it can replace them. */
+export async function withoutService(work: () => Promise<void>) {
+  held = true;
+  try {
+    await Promise.all([...children].map((child) => new Promise<void>((resolve) => {
+      child.on("exit", () => resolve());
+      child.kill();
+    })));
+    await work();
+  } finally {
+    held = false;
+  }
 }
 
 function decode<T>(stdout: string, stderr: string): T {
@@ -95,13 +128,31 @@ function decode<T>(stdout: string, stderr: string): T {
 }
 
 export async function snapshot(): Promise<Snapshot> {
-  return request("desktop_snapshot");
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await request("desktop_snapshot");
+    } catch (error) {
+      const offline = error instanceof RequestError && error.code === "offline";
+      if (!bundled || held || !offline || attempt === 20) throw error;
+      if (attempt === 0) startService();
+      // The service needs a moment to listen.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+}
+
+/** Installs the latest release over the installed Linux package. It opens once this app quits. */
+export function updatePackage() {
+  return reply<{ version: string | null }>(run("waylinectl", ["update", "--reopen"], {}));
 }
 
 export function request<T>(op: string, fields: Record<string, unknown> = {}): Promise<T> {
+  if (held) return Promise.reject(new RequestError("WayLine is being updated", "offline"));
+  return reply(run("waylinectl", ["request"], { stdin: "pipe", timeoutMs: 23000 }), JSON.stringify({ v: 1, op, ...fields }));
+}
+
+function reply<T>(child: ChildProcess, input?: string): Promise<T> {
   return new Promise((resolve, reject) => {
-    const input = JSON.stringify({ v: 1, op, ...fields });
-    const child = process.spawn("waylinectl", argumentsFor("request"), { stdin: "pipe", timeoutMs: 23000 });
     let stdout = "";
     let stderr = "";
     child.on("stdout", (text) => { stdout += text; });
@@ -110,6 +161,7 @@ export function request<T>(op: string, fields: Record<string, unknown> = {}): Pr
       try { resolve(decode<T>(stdout, stderr)); }
       catch (error) { reject(error); }
     });
+    if (input === undefined) return;
     try {
       child.write(input);
       child.end();

@@ -12,10 +12,17 @@
   },
   "theme": "theme.json",
   "icon": "wayline.png",
+  "macos": { "assets": ["bin/macos"] },
+  "windows": { "assets": ["bin/windows"] },
+  "updater": {
+    "github": "GalaxyBlender/wayline",
+    "publicKey": "AQ+MyTe7gmQEan48O0dcAIpDbEiup7IoduL7/OYNeWE="
+  },
   "capabilities": {
     "application": true,
     "windows": true,
     "picker": true,
+    "openUrl": { "schemes": ["https"] },
     "process": {
       "execute": [
         "waylinectl"

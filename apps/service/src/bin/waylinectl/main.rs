@@ -1,3 +1,6 @@
+#[cfg(target_os = "linux")]
+mod update;
+
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
@@ -37,6 +40,13 @@ enum Command {
     /// Send a versioned JSON control request from standard input.
     Request,
     #[cfg(target_os = "linux")]
+    /// Install the latest release over the installed package.
+    Update {
+        /// Start the calling app again once it has quit.
+        #[arg(long, hide = true)]
+        reopen: bool,
+    },
+    #[cfg(target_os = "linux")]
     /// Launch an application with nss-dns in its own mount namespace.
     Launch {
         #[arg(required = true, trailing_var_arg = true)]
@@ -66,10 +76,24 @@ async fn main() -> Result<()> {
         }
         #[cfg(target_os = "linux")]
         Command::Launch { program } => return launch(instance, &program),
+        #[cfg(target_os = "linux")]
+        Command::Update { reopen } => {
+            return reply(&match update::run(instance, reopen).await {
+                Ok(version) => json!({ "v": VERSION, "ok": true, "data": { "version": version } }),
+                Err(error) => json!({
+                    "v": VERSION, "ok": false, "error": format!("{error:#}"),
+                    "code": if error.is::<update::Cancelled>() { "cancelled" } else { "update_failed" },
+                }),
+            });
+        }
     };
+    reply(&send(instance, &request).await?)
+}
+
+async fn send(instance: Instance<'_>, request: &Value) -> Result<Value> {
     let response: Value = timeout(Duration::from_secs(22), async {
         let mut stream = BufReader::new(local::connect(instance).await?);
-        wayline_service::write(stream.get_mut(), &request).await?;
+        wayline_service::write(stream.get_mut(), request).await?;
         wayline_service::read(&mut stream).await
     })
     .await
@@ -78,8 +102,13 @@ async fn main() -> Result<()> {
         response["v"] == VERSION,
         "Unexpected control protocol version"
     );
+    Ok(response)
+}
+
+/// Prints a reply. A failed one also fails the command.
+fn reply(response: &Value) -> Result<()> {
     let mut out = std::io::stdout().lock();
-    serde_json::to_writer(&mut out, &response)?;
+    serde_json::to_writer(&mut out, response)?;
     writeln!(out)?;
     drop(out);
     if response["ok"] != true {

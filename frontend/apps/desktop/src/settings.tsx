@@ -1,7 +1,7 @@
 import { appInfo, Clipboard, Image, signal, Text, View } from "nsh";
 import { Icon } from "nsh-icon";
 import {
-  Activity, Check, ChevronRight, Globe, GlobeLock, History as HistoryIcon, Languages,
+  Activity, Check, ChevronRight, CircleArrowUp, Globe, GlobeLock, History as HistoryIcon, Languages,
   Monitor, Moon, Palette, Server, Sun, Waypoints, Wifi, Wrench,
 } from "nsh-icon-lucide";
 import { Badge, Button, Select, Switch, toast } from "nsh-shadcn";
@@ -10,6 +10,7 @@ import type { Connection, DnsSettings } from "./client";
 import { size } from "./connections";
 import { ProxyEditor, proxyOption } from "./proxy-editor";
 import { routeName } from "./rules";
+import { openRelease, type Updates } from "./updates";
 import { Confirm, Editor, Empty, Entry, invalidLink, Page, pageWidth, PickerField, Surface, type Model } from "./ui";
 import { AppMark, Choices, Disclosure, Mark, RouteBadge } from "./visuals";
 
@@ -45,7 +46,35 @@ function ThemePreview(props: { theme: string }) {
   </View>;
 }
 
-export function Settings(props: { model: Model; omarchy: boolean }) {
+function UpdatesRow(props: { model: Model; updates: Updates; class: string }) {
+  const { updates } = props;
+  const { t } = props.model;
+  const percent = () => updates.progress() === null ? "" : ` ${Math.round(updates.progress()! * 100)}%`;
+  const detail = () => {
+    switch (updates.state()) {
+      case "checking": return t("checkingUpdates");
+      case "checkFailed": return t("updateCheckFailed");
+      case "installing": return t("updating") + percent();
+      case "installFailed": return t("updateFailed");
+    }
+    return updates.available() ? t("updateRestarts") : updates.state() === "current" ? t("upToDate") : `WayLine ${appInfo().version}`;
+  };
+  return <View class={props.class}>
+    <Mark icon={CircleArrowUp} tone="teal" />
+    <View class="min-w-[180px] flex-1 gap-1">
+      <Text class="text-sm font-medium text-foreground">{updates.available() ? `${t("updateAvailable")} · ${updates.available()!.version}` : t("updates")}</Text>
+      <Text class={`text-xs ${/Failed$/.test(updates.state()) ? "text-destructive" : "text-muted-foreground"}`}>{detail()}</Text>
+    </View>
+    <If when={updates.available()} else={
+      <Button label={t("checkUpdates")} variant="outline" size="sm" disabled={updates.working()} onPress={() => void updates.check()} />
+    }>
+      <Button label={t("whatsNew")} variant="ghost" size="sm" onPress={openRelease} />
+      <Button label={t("updateNow")} size="sm" disabled={updates.working()} onPress={() => void updates.install()} />
+    </If>
+  </View>;
+}
+
+export function Settings(props: { model: Model; updates: Updates; omarchy: boolean }) {
   const { model } = props;
   const { t } = model;
   const config = model.config;
@@ -112,6 +141,7 @@ export function Settings(props: { model: Model; omarchy: boolean }) {
                 void model.apply({ type: "bypass_loopback", enabled: checked })} />
           </View>
         </If>
+        <UpdatesRow model={model} updates={props.updates} class={`${row} flex-wrap border-t border-border`} />
       </Surface>
     </View>
     <View class="gap-3">

@@ -12,8 +12,8 @@ mod upstream;
 
 use anyhow::Result;
 use clap::Parser;
-use std::{env, io, path::PathBuf, sync::Arc};
-use tokio::sync::{Mutex, Semaphore};
+use std::{env, io, path::PathBuf, sync::Arc, thread};
+use tokio::sync::{Mutex, Semaphore, oneshot};
 use wayline_service::local::{self, Instance, Listener};
 
 #[derive(Parser)]
@@ -28,6 +28,9 @@ struct Args {
     helper: Option<PathBuf>,
     #[arg(long)]
     start: bool,
+    /// Stop when standard input closes, as it does when the parent ends.
+    #[arg(long)]
+    attached: bool,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -60,7 +63,12 @@ async fn main() -> Result<()> {
     }
     let server = Arc::new(Mutex::new(server));
     let refresh = tokio::spawn(updates::refresh_due(server.clone()));
-    let shutdown = local::shutdown();
+    let shutdown = async {
+        tokio::select! {
+            result = local::shutdown() => result,
+            () = input_closed(), if args.attached => Ok(()),
+        }
+    };
     tokio::pin!(shutdown);
     let requests = Arc::new(Semaphore::new(32));
     tracing::info!("WayLine user service ready");
@@ -85,4 +93,14 @@ async fn main() -> Result<()> {
     refresh.abort();
     server.lock().await.stop().await;
     result
+}
+
+async fn input_closed() {
+    let (closed, wait) = oneshot::channel();
+    // Tokio would wait for its own blocking read before the program ends.
+    thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin(), &mut io::sink());
+        let _ = closed.send(());
+    });
+    let _ = wait.await;
 }

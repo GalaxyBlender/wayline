@@ -29,6 +29,7 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 hickory-proto = "0.26"
+nsh-updater = "0.11"
 wayline-linux-abi = { workspace = true, features = ["userspace"] }
 
 [target.'cfg(windows)'.dependencies]

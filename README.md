@@ -15,6 +15,7 @@ It captures connections per application with eBPF, so it needs no TUN device and
 - **Many proxy protocols.** SOCKS5, HTTP CONNECT, Shadowsocks, VMess, VLESS, Trojan, AnyTLS, Hysteria, Hysteria2, TUIC, Snell, and SSH. Paste a share link or enter the details.
 - **Profiles and subscriptions.** Keep separate sets of proxies and rules, and update proxies from a subscription link.
 - **No silent fallback.** When a proxy fails, the connection fails too. It never switches to a direct connection.
+- **Updates in the app.** Install new releases with one click, checked against a signature.
 - **Desktop integration.** Use the app in English, Simplified Chinese, or Traditional Chinese. On Omarchy, it can follow your theme and adds an optional top bar widget.
 
 ## Requirements
@@ -22,17 +23,37 @@ It captures connections per application with eBPF, so it needs no TUN device and
 - Omarchy or Arch Linux on x86-64
 - cgroup v2 and a kernel with eBPF support. WayLine is tested on Linux 7.3.
 
-Windows and macOS have development builds of the app and service, but they can't capture connections yet.
+There are also packages for Windows 10 or later and macOS 14 or later. They can edit profiles and preview rules, but can't route connections yet.
 
 ## Install
 
-There are no prebuilt packages yet. First [build the Arch package](docs/development.md#build-the-arch-package), then install it and start the services for your account:
+### Omarchy and Arch Linux
+
+Download the `.pkg.tar.zst` file from the [latest release](https://github.com/GalaxyBlender/wayline/releases/latest). In the download folder, install it and start the services for your account:
 
 ```sh
-sudo pacman -U .local/wayline-0.8.1-1-x86_64.pkg.tar.zst
+sudo pacman -U wayline-*-x86_64.pkg.tar.zst
 systemctl --user enable --now waylined.service
 sudo systemctl enable --now "wayline-capture@$(id -u).service"
 ```
+
+### macOS
+
+Download the `macos-aarch64` file for Apple silicon or `macos-x86_64` for Intel from the [latest release](https://github.com/GalaxyBlender/wayline/releases/latest). Open it and move WayLine to **Applications**.
+
+The app isn't signed with an Apple developer account, so macOS blocks it at first. Allow it in Terminal, then open it:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/WayLine.app
+```
+
+### Windows
+
+Download and run the `setup.exe` file from the [latest release](https://github.com/GalaxyBlender/wayline/releases/latest). The installer isn't signed. If SmartScreen appears, choose **More info → Run anyway**.
+
+### Updates
+
+WayLine checks GitHub for a new version when it starts and once a day. To install one, choose **Settings → Updates → Update now**.
 
 ## Get started
 
@@ -47,7 +68,7 @@ Connections that match no rule go direct. Change this under **Rules → Other co
 
 - [User guide](docs/user-guide.md): profiles, rules, DNS, the top bar widget, the command line, updates, and removal
 - [Architecture](docs/architecture.md): the processes, how capture works, and the design of DNS and routing
-- [Development](docs/development.md): builds, tests, and packages
+- [Development](docs/development.md): builds, tests, packages, and releases
 
 ## Contributing
 

@@ -366,6 +366,26 @@ fn export(call: &impl Fn(&str, Value) -> Value, scratch: &Scratch, id: &str) -> 
     serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
 }
 
+#[test]
+fn an_attached_service_stops_when_its_input_closes() {
+    let scratch = Scratch::new();
+    let mut service = Service(
+        scratch
+            .command(env!("CARGO_BIN_EXE_waylined"), "waylined")
+            .args(["--config", "config.json", "--attached"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    scratch.ready(&mut service);
+    drop(service.0.stdin.take());
+    let ended = (0..100).any(|_| {
+        thread::sleep(Duration::from_millis(50));
+        service.0.try_wait().unwrap().is_some()
+    });
+    assert!(ended, "The service kept running");
+}
+
 struct Scratch {
     name: String,
     directory: PathBuf,
