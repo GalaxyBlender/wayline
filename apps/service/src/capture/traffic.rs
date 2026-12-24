@@ -44,7 +44,6 @@ pub(super) struct Log {
 #[derive(Default)]
 pub struct Traffic {
     pub(super) log: Mutex<Log>,
-    #[cfg(any(target_os = "linux", test))]
     pub(super) next: AtomicU64,
     pub(super) rejected: AtomicU64,
     pub(super) proxy_bytes: AtomicU64,

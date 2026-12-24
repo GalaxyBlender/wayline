@@ -145,7 +145,6 @@ impl Upstream {
         Ok(Box::new(stream))
     }
 
-    #[cfg(target_os = "linux")]
     pub async fn open_udp(&self, target: &Address) -> Result<libbox::UdpSession> {
         self.dialer()?
             .open_udp(&self.tag, target, Some(CONNECT_TIMEOUT))

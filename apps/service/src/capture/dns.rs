@@ -1,3 +1,6 @@
+//! Answers the DNS queries of captured applications and remembers the results.
+
+use super::{Identity, Process, routing::Captured};
 use anyhow::{Context, Result, ensure};
 use hickory_proto::{
     op::{Message, MessageType, OpCode, ResponseCode},
@@ -21,14 +24,12 @@ use tokio::{
 };
 use wayline_policy::{DnsEvidence, DnsMode, DnsSettings, Protocol};
 
-use super::{Identity, identity::Process};
 use crate::{
     https,
     upstream::{Resolve, Ruleset, Upstream, current},
 };
 
-pub(super) mod native;
-
+pub const DNS_PORT: u16 = 53;
 const TTL: u32 = 60;
 const LIMIT: usize = 8192;
 const FIRST_ALIAS: u32 = 1;
@@ -61,8 +62,15 @@ struct AliasKey {
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 enum ResolverScope {
-    Wire { server: SocketAddr, tcp: bool },
-    Native { ifindex: u32, flags: u64 },
+    Wire {
+        server: SocketAddr,
+        tcp: bool,
+    },
+    #[cfg(target_os = "linux")]
+    Native {
+        ifindex: u32,
+        flags: u64,
+    },
 }
 
 #[derive(Clone)]
@@ -72,6 +80,8 @@ pub enum Origin {
         protocol: Protocol,
         packet: Vec<u8>,
     },
+    /// A request to systemd-resolved.
+    #[cfg(target_os = "linux")]
     Native {
         ifindex: u32,
         flags: u64,
@@ -88,6 +98,7 @@ impl Origin {
                 server: *server,
                 tcp: *protocol == Protocol::Tcp,
             },
+            #[cfg(target_os = "linux")]
             Self::Native { ifindex, flags, .. } => ResolverScope::Native {
                 ifindex: *ifindex,
                 flags: *flags,
@@ -97,7 +108,9 @@ impl Origin {
 
     fn packet(&self) -> &[u8] {
         match self {
-            Self::Wire { packet, .. } | Self::Native { packet, .. } => packet,
+            Self::Wire { packet, .. } => packet,
+            #[cfg(target_os = "linux")]
+            Self::Native { packet, .. } => packet,
         }
     }
 
@@ -122,7 +135,8 @@ impl Origin {
                     .map(|(ip, _)| (ip, source))
                     .context("DNS resolver returned no address")
             }
-            Self::Native { packet, .. } => native::resolve_address(packet)
+            #[cfg(target_os = "linux")]
+            Self::Native { packet, .. } => super::linux::resolve_address(packet)
                 .await
                 .map(|ip| (ip, DnsEvidence::System)),
         }
@@ -161,16 +175,18 @@ impl Resolver {
             .then(|| (alias.key.hostname.clone(), alias.origin.clone()))
     }
 
+    /// Keeps the answer that a process got from the system's own resolver.
+    #[cfg(any(target_os = "linux", windows))]
     pub fn remember_native(
         &self,
-        identity: &Identity,
+        process: Process,
         hostname: &str,
         addresses: impl Iterator<Item = IpAddr>,
     ) {
         let mut cache = self.0.lock().expect("DNS cache");
         cache.make_room();
         for address in addresses {
-            cache.remember(identity.key, address, hostname, DnsEvidence::System, TTL);
+            cache.remember(process, address, hostname, DnsEvidence::System, TTL);
         }
     }
 
@@ -195,11 +211,12 @@ impl Resolver {
     pub async fn answer(
         &self,
         ruleset: &RwLock<Arc<Ruleset>>,
-        identity: Option<&Identity>,
-        resolver: SocketAddr,
+        captured: &Captured,
         protocol: Protocol,
         bytes: &[u8],
     ) -> Result<Vec<u8>> {
+        let resolver = captured.target;
+        let identity = captured.identity.as_ref();
         let query = Message::from_vec(bytes)?;
         ensure!(
             query.metadata.message_type == MessageType::Query

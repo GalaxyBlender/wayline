@@ -1,6 +1,7 @@
 use super::{
     Traffic,
-    relay::{exchange, relay_tcp, select_route},
+    routing::select_route,
+    tcp::{exchange, relay_tcp},
 };
 use crate::{outbound::parse_one, upstream::Ruleset};
 use std::{

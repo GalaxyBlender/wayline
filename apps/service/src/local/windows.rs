@@ -3,7 +3,7 @@ use anyhow::{Context, Result, ensure};
 use std::{
     env,
     ffi::c_void,
-    fs::File,
+    fs::{self, File},
     io,
     os::windows::{
         ffi::OsStrExt,
@@ -73,13 +73,20 @@ pub async fn connect(instance: Instance<'_>) -> Result<NamedPipeClient> {
             Err(error) => return Err(error).context("WayLine service unavailable"),
         }
     };
+    let owner = owner(&pipe)?;
+    ensure!(owner == sid, "Unexpected service owner");
+    Ok(pipe)
+}
+
+/// The SID of the account that owns a kernel object.
+pub fn owner(object: &impl AsRawHandle) -> Result<String> {
     let mut owner = null_mut();
     let mut descriptor = null_mut();
-    // SAFETY: The pipe handle is live; both output pointers are writable and no other
+    // SAFETY: The handle is live; both output pointers are writable and no other
     // parts of the descriptor are requested.
     let status = unsafe {
         GetSecurityInfo(
-            pipe.as_raw_handle().cast(),
+            object.as_raw_handle().cast(),
             SE_KERNEL_OBJECT,
             OWNER_SECURITY_INFORMATION,
             &mut owner,
@@ -91,20 +98,22 @@ pub async fn connect(instance: Instance<'_>) -> Result<NamedPipeClient> {
     };
     let _descriptor = LocalAllocation(descriptor);
     if status != 0 {
-        return Err(io::Error::from_raw_os_error(status as i32)).context("Read service owner");
+        return Err(io::Error::from_raw_os_error(status as i32)).context("Read the owner");
     }
     // SAFETY: On success the owner SID points into the descriptor kept alive above.
-    let owner = unsafe { sid_text(owner)? };
-    ensure!(owner == sid, "Unexpected service owner");
-    Ok(pipe)
+    unsafe { sid_text(owner) }
+}
+
+pub fn runtime(instance: Instance<'_>) -> Result<PathBuf> {
+    // The profile of the user is private already.
+    let directory = PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?)
+        .join(instance.directory());
+    fs::create_dir_all(&directory)?;
+    Ok(directory)
 }
 
 pub fn config_path(instance: Instance<'_>) -> Result<PathBuf> {
-    Ok(
-        PathBuf::from(env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?)
-            .join(instance.directory())
-            .join("config.json"),
-    )
+    Ok(runtime(instance)?.join("config.json"))
 }
 
 pub fn create_private_file(path: &Path) -> Result<File> {

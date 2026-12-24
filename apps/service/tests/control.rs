@@ -16,7 +16,7 @@ fn named_instance_previews_application_rules_and_persists_revisions() {
     assert_eq!(scratch.ready(&mut service)["config"]["revision"], 0);
 
     let start = scratch.request(json!({ "v": 1, "op": "start" })).unwrap();
-    assert_eq!(start["code"], "capture_failed", "{start}");
+    assert_eq!(start["code"], "capture_missing", "{start}");
     assert_eq!(
         scratch.request(json!({ "v": 1, "op": "summary" })).unwrap()["data"]["engine"],
         "stopped"

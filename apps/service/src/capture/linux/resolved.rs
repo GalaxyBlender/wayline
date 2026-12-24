@@ -1,5 +1,10 @@
-use super::{Identity, Origin, Resolver, wants_alias};
-use crate::capture::linux::{MAX_FLOWS, Session};
+//! Lookups that applications make through systemd-resolved.
+
+use crate::capture::{
+    Identity, MAX_FLOWS,
+    dns::{Origin, Resolver, wants_alias},
+    routing::Session,
+};
 use anyhow::{Context, Result, ensure};
 use hickory_proto::rr::Name;
 use serde_json::{Value, json};
@@ -115,7 +120,7 @@ async fn relay(client: UnixStream, session: &Session) -> Result<()> {
             if let (Some(identity), Some(hostname)) = (&identity, hostname.as_deref()) {
                 session
                     .dns
-                    .remember_native(identity, hostname, addresses(&parsed));
+                    .remember_native(identity.key, hostname, addresses(&parsed));
             }
             write_frame(client.get_mut(), &response).await?;
             if parsed["continues"].as_bool() != Some(true) {

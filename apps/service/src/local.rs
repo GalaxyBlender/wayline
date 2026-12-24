@@ -8,9 +8,9 @@ mod platform;
 #[path = "local/windows.rs"]
 mod platform;
 
-#[cfg(target_os = "linux")]
-pub use platform::runtime;
-pub use platform::{Listener, config_path, connect, create_private_file, shutdown};
+#[cfg(windows)]
+pub use platform::owner;
+pub use platform::{Listener, config_path, connect, create_private_file, runtime, shutdown};
 
 #[derive(Clone, Copy)]
 pub struct Instance<'a>(Option<&'a str>);

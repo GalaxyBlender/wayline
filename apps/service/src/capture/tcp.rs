@@ -1,31 +1,99 @@
-//! Carries a captured TCP connection to its destination.
+//! Carries captured TCP connections to their destination. The same on every
+//! platform.
 
-use super::Active;
-use crate::upstream::{Ruleset, Upstream};
-use anyhow::{Context, Result};
+use super::{
+    Active, MAX_FLOWS,
+    dns::{self, DNS_PORT},
+    routing::{Captured, Session},
+};
+use crate::upstream::Upstream;
+use anyhow::Result;
 use std::{
+    convert::Infallible,
+    future::pending,
     net::SocketAddr,
-    sync::atomic::{AtomicU64, Ordering::Relaxed},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering::Relaxed},
+    },
     time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     sync::Notify,
+    task::JoinSet,
     time::timeout,
 };
-use wayline_policy::{Decision, Flow, Route};
+use wayline_policy::Protocol;
 
-/// Decides the route of a connection and finds the proxy it selects.
-pub(super) fn select_route(
-    ruleset: &Ruleset,
-    facts: &Flow<'_>,
-) -> Result<(Decision, Option<Upstream>)> {
-    let decision = ruleset.policy.decide(facts);
-    let upstream = match &decision.route {
-        Route::Proxy { id, .. } => Some(ruleset.proxy(id).context("Selected proxy disappeared")?),
-        _ => None,
-    };
-    Ok((decision, upstream))
+/// How long a DNS connection may wait for the next query.
+const DNS_IDLE: Duration = Duration::from_secs(30);
+/// How long a response may stall after the client finished sending through a
+/// proxy protocol that can't signal the end of the request.
+const UNFINISHED_IDLE: Duration = Duration::from_secs(30);
+
+/// The connections that a platform reports.
+pub(super) struct Connections {
+    session: Arc<Session>,
+    relays: JoinSet<()>,
+}
+
+impl Connections {
+    pub fn new(session: Arc<Session>) -> Self {
+        Self {
+            session,
+            relays: JoinSet::new(),
+        }
+    }
+
+    /// Forgets connections that ended. Never finishes on its own, so it belongs
+    /// next to the source of the connections in a `select!`.
+    pub async fn clean(&mut self) -> Infallible {
+        while self.relays.join_next().await.is_some() {}
+        pending().await
+    }
+
+    /// Runs a relay, which fails if it can't tell what the application opened.
+    pub fn spawn<F>(&mut self, relay: impl FnOnce(Arc<Session>) -> F)
+    where
+        F: Future<Output = Result<()>> + Send + 'static,
+    {
+        if self.relays.len() >= MAX_FLOWS {
+            self.session.reject();
+            return;
+        }
+        let session = self.session.clone();
+        let relay = relay(session.clone());
+        self.relays.spawn(async move {
+            if let Err(error) = relay.await {
+                session.reject();
+                tracing::debug!(%error, "Could not relay captured connection");
+            }
+        });
+    }
+}
+
+impl Session {
+    /// Carries a TCP connection to its destination, or answers its DNS queries.
+    pub async fn relay(
+        &self,
+        mut client: impl AsyncRead + AsyncWrite + Unpin,
+        captured: Captured,
+    ) -> Result<()> {
+        if captured.target.port() != DNS_PORT {
+            let routed = self.route(&captured, Protocol::Tcp).await?;
+            relay_tcp(client, routed.target, routed.proxy.as_ref(), routed.flow).await;
+            return Ok(());
+        }
+        while let Some(packet) = timeout(DNS_IDLE, dns::read_message(&mut client)).await?? {
+            let response = self
+                .dns
+                .answer(&self.ruleset, &captured, Protocol::Tcp, &packet)
+                .await?;
+            dns::write_message(&mut client, &response).await?;
+        }
+        Ok(())
+    }
 }
 
 pub(super) async fn relay_tcp(
@@ -86,10 +154,6 @@ pub(super) async fn exchange(
         Err(error) => flow.fail(&error.into()),
     }
 }
-
-/// How long a response may stall after the client finished sending through a
-/// proxy protocol that can't signal the end of the request.
-const UNFINISHED_IDLE: Duration = Duration::from_secs(30);
 
 async fn copy(
     mut reader: impl AsyncRead + Unpin,

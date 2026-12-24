@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+hickory-proto = "0.26"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -28,14 +29,21 @@ wayline-policy.workspace = true
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-hickory-proto = "0.26"
 nsh-updater = "0.11"
 wayline-linux-abi = { workspace = true, features = ["userspace"] }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+
 [target.'cfg(windows)'.dependencies]
+wayline-windows-abi.workspace = true
 windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
+    "Win32_Networking_WinSock",
     "Win32_Security_Authorization",
     "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Kernel",
     "Win32_System_Threading",
 ] }
 

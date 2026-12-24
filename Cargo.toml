@@ -1,5 +1,12 @@
 [workspace]
-members = ["apps/linux-helper", "apps/service", "libs/platform/linux/abi", "libs/policy"]
+members = [
+    "apps/linux-helper",
+    "apps/service",
+    "apps/windows-helper",
+    "libs/platform/linux/abi",
+    "libs/platform/windows/abi",
+    "libs/policy",
+]
 # Built for the BPF target with a nightly toolchain.
 exclude = ["libs/platform/linux/ebpf"]
 resolver = "3"
@@ -29,3 +36,4 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wayline-linux-abi = { path = "libs/platform/linux/abi" }
 wayline-policy = { path = "libs/policy" }
+wayline-windows-abi = { path = "libs/platform/windows/abi" }

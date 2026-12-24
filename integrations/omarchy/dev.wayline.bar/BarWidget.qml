@@ -78,7 +78,7 @@ Ui.BarWidget {
       if (code !== 0 || status !== 0) {
         let code = ""
         try { code = JSON.parse(actionOutput.text).code } catch (_) {}
-        root.failure = strings.t(code === "capture_failed" ? "captureFailed" : code === "conflict" ? "conflict" : "actionFailed")
+        root.failure = strings.t(code.startsWith("capture_") ? "captureFailed" : code === "conflict" ? "conflict" : "actionFailed")
       }
       root.switchingProfile = ""
       Qt.callLater(root.refresh)

@@ -5,3 +5,4 @@
 /packaging/arch/src/
 .nsh/
 target/
+__pycache__/

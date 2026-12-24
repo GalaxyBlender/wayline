@@ -7,6 +7,8 @@ use std::borrow::Cow;
 pub enum Code {
     ActionFailed,
     CaptureFailed,
+    CaptureMissing,
+    CaptureOutdated,
     Conflict,
     ContentTooLarge,
     DownloadFailed,

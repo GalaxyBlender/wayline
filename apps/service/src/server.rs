@@ -56,7 +56,7 @@ impl Server {
                 self.store.config.bypass_loopback,
             )
             .await
-            .context(Error::new(Code::CaptureFailed, "Could not start capture"))
+            .map_err(|error| capture_failed(error, "Could not start capture"))
     }
 
     pub async fn stop(&mut self) {
@@ -67,7 +67,7 @@ impl Server {
         self.capture
             .pause(paused, self.store.config.bypass_loopback)
             .await
-            .context(Error::new(Code::CaptureFailed, "Could not change capture"))
+            .map_err(|error| capture_failed(error, "Could not change capture"))
     }
 
     /// Validates and saves a configuration, then puts it into effect.
@@ -130,6 +130,7 @@ impl Server {
         Ok(json!({
             "engine": capture.engine,
             "helper_present": capture.helper_present,
+            "helper_bundled": capture.helper_bundled,
             "capture_backend": capture.backend,
             "managed_dns": capture.managed_dns,
             "native_dns": capture.native_dns,
@@ -139,7 +140,14 @@ impl Server {
             "profiles": profiles,
             "profile": { "id": current.id, "name": current.name },
             "traffic": self.traffic.summary(),
-            "protocols": capture.protocols,
         }))
     }
+}
+
+/// Keeps the code of an error that has one.
+fn capture_failed(error: anyhow::Error, message: &'static str) -> anyhow::Error {
+    let code = error
+        .downcast_ref::<Error>()
+        .map_or(Code::CaptureFailed, |error| error.code);
+    error.context(Error::new(code, message))
 }
