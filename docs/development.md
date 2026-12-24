@@ -2,29 +2,11 @@
 
 For the processes, modules, and design decisions, see [Architecture](architecture.md).
 
-## Requirements
+## Build
 
-| For | You need |
-| --- | --- |
-| Service and helper | Stable Rust, Go 1.26 or later, Clang, libbpf |
-| eBPF programs | Nightly Rust with `rust-src`, and [`bpf-linker`](https://github.com/aya-rs/bpf-linker) |
-| Desktop app | [NSH](https://nsh.dev/) 0.11.0 or later, GTK 4 |
-| Arch package | `base-devel` |
+To install the tools and build WayLine, follow [Build from source](../README.md#build-from-source). Cargo downloads [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox) and builds sing-box from it with Go.
 
-Cargo downloads [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox) and builds sing-box from it with Go.
-
-## Build the Arch package
-
-Run these commands from the repository root:
-
-```sh
-cargo build --workspace --release --locked
-(cd libs/platform/linux/ebpf && cargo +nightly build --release --locked --target bpfel-unknown-none -Z build-std=core)
-(cd frontend/apps/desktop && nsh package --target linux --out ../../../.local/desktop-package)
-(cd packaging/arch && PKGDEST="$PWD/../../.local" makepkg)
-```
-
-The package is in `.local/`. To install it, follow the [README](../README.md#install). Always install the helper and the eBPF programs from the same build.
+On Linux, always install the helper and the eBPF programs from the same build.
 
 ## Checks
 
@@ -88,17 +70,9 @@ Build and test without the Linux helper:
 cargo test -p wayline-service --locked
 ```
 
-On Windows, first [build the libbox DLL](https://github.com/GalaxyBlender/wayline-libbox/blob/master/docs/platforms.md#windows) and set `WLBOX_NATIVE_LIB_DIR` to its directory.
+On Windows, set `WLBOX_NATIVE_LIB_DIR` for this too.
 
-To build the app with the service inside, run this on the target system:
-
-```sh
-python3 packaging/desktop.py --out .local/desktop
-```
-
-You need Rust, NSH, and Python 3, with Go and the Xcode command-line tools on macOS, or the Visual Studio C++ Build Tools and Inno Setup 6 on Windows. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder, a ZIP file, and an installer.
-
-Then check that the app starts its service and that the service ends with it:
+[Building the app](../README.md#build-from-source) on these systems puts the service inside. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder, a ZIP file, and an installer. Check that the app starts its service and that the service ends with it:
 
 ```sh
 python3 tests/desktop.py .local/desktop

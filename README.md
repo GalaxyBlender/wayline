@@ -2,34 +2,45 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-WayLine lets you choose how each Linux application connects to the network. Send your browser through a proxy, keep other apps on a direct connection, or block an app completely.
-
-It captures connections per application with eBPF, so it needs no TUN device and doesn't change your system's proxy settings.
+WayLine is a per-app proxy client that works without TUN. You choose which applications use a proxy, which connect directly, and which connections to block.
 
 ![The Rules page, with rules for a browser, Git, the local network, and telemetry](docs/images/rules.png)
 
+## Why WayLine
+
+Usually, an application can use a proxy only if it has its own proxy settings, or if a virtual network adapter (TUN) takes over the traffic of your whole system. WayLine needs neither:
+
+- **No TUN.** WayLine doesn't add a network adapter or change your routes, DNS settings, or system proxy.
+- **No setup in your applications.** Any application can use a proxy, including command-line tools and programs without proxy settings.
+- **A route for every app.** Send your browser through one proxy and Git through another, and leave everything else on a direct connection.
+
 ## Features
 
-- **Rules by app and destination.** Match applications, domains, IP ranges, ports, or online lists such as GFWList. Preview a rule before you save it.
-- **Live connections.** See which app connects where, which rule applied, and how much data it used. Create a rule from any connection.
-- **Many proxy protocols.** SOCKS5, HTTP CONNECT, Shadowsocks, VMess, VLESS, Trojan, AnyTLS, Hysteria, Hysteria2, TUIC, Snell, and SSH. Paste a share link or enter the details.
-- **Profiles and subscriptions.** Keep separate sets of proxies and rules, and update proxies from a subscription link.
-- **No silent fallback.** When a proxy fails, the connection fails too. It never switches to a direct connection.
-- **Updates in the app.** Install new releases with one click, checked against a signature.
-- **Desktop integration.** Use the app in English, Simplified Chinese, or Traditional Chinese. On Omarchy, it can follow your theme and adds an optional top bar widget.
+- **Rules** for applications, domains, IP ranges, ports, and online lists such as GFWList. Test a rule before you save it.
+- **Live connections** show which app connects where, which rule applied, and how much data it used.
+- **Proxy protocols:** SOCKS5, HTTP CONNECT, Shadowsocks, VMess, VLESS, Trojan, AnyTLS, Hysteria, Hysteria2, TUIC, Snell, and SSH.
+- **Share links and subscriptions** add proxies for you and keep them up to date.
+- **Profiles** keep separate sets of proxies and rules.
+- **DNS** through the system, or encrypted through a proxy.
+- **No silent fallback.** When a proxy fails, the connection fails too, instead of going direct.
+- **Updates** install from within the app.
+- **Languages:** English, Simplified Chinese, and Traditional Chinese.
 
-## Requirements
+## Supported systems
 
-- Omarchy or Arch Linux on x86-64
-- cgroup v2 and a kernel with eBPF support. WayLine is tested on Linux 7.3.
-
-There are also packages for Windows 10 or later and macOS 14 or later. They can edit profiles and preview rules, but can't route connections yet.
+| System | Status |
+| --- | --- |
+| Arch Linux and distributions based on it, x86-64 | Supported. Tested on Linux 7.3 |
+| Windows 10 or later, x86-64 | Preview. You can edit profiles and test rules, but not route connections yet |
+| macOS 14 or later, Apple silicon and Intel | Preview, as on Windows |
 
 ## Install
 
-### Omarchy and Arch Linux
+Download the file for your system from the [latest release](https://github.com/GalaxyBlender/wayline/releases/latest).
 
-Download the `.pkg.tar.zst` file from the [latest release](https://github.com/GalaxyBlender/wayline/releases/latest). In the download folder, install it and start the services for your account:
+### Linux
+
+In the download folder, install the `.pkg.tar.zst` package and start WayLine's services for your account:
 
 ```sh
 sudo pacman -U wayline-*-x86_64.pkg.tar.zst
@@ -37,47 +48,96 @@ systemctl --user enable --now waylined.service
 sudo systemctl enable --now "wayline-capture@$(id -u).service"
 ```
 
+### Windows
+
+Run the `setup.exe` file. The installer isn't signed, so SmartScreen may appear. Choose **More info → Run anyway**.
+
 ### macOS
 
-Download the `macos-aarch64` file for Apple silicon or `macos-x86_64` for Intel from the [latest release](https://github.com/GalaxyBlender/wayline/releases/latest). Open it and move WayLine to **Applications**.
+1. Open the `macos-aarch64` file on Apple silicon, or `macos-x86_64` on Intel.
+2. Move WayLine to **Applications**.
+3. The app isn't signed with an Apple developer account, so macOS blocks it. Allow it once in Terminal:
 
-The app isn't signed with an Apple developer account, so macOS blocks it at first. Allow it in Terminal, then open it:
+   ```sh
+   xattr -dr com.apple.quarantine /Applications/WayLine.app
+   ```
+
+### Update
+
+WayLine looks for new versions by itself. To install one, choose **Settings → Updates → Update now**.
+
+To remove WayLine from Linux, see [Uninstall](docs/user-guide.md#uninstall).
+
+## Get started
+
+1. Open **WayLine**, choose **Proxies → Add proxy**, and paste a share link. For a subscription link, choose **+** next to the WayLine name instead.
+2. Choose **Rules → Add rule**, then select an application, a destination, and a route.
+3. Press the power button to start routing.
+4. Open a new connection in the application. It appears under **Connections** with the rule that applied.
+
+Connections that match no rule go direct. To change this, choose **Rules → Other connections**.
+
+The [user guide](docs/user-guide.md) covers profiles, lists, DNS, and the command line.
+
+## Build from source
+
+You need stable [Rust](https://rustup.rs/), [Go](https://go.dev/) 1.26 or later, and [NSH](https://nsh.dev/) 0.11.0 or later. Start with a copy of the source:
 
 ```sh
-xattr -dr com.apple.quarantine /Applications/WayLine.app
+git clone https://github.com/GalaxyBlender/wayline.git
+cd wayline
+```
+
+### Linux
+
+Install the tools:
+
+```sh
+sudo pacman -S --needed base-devel bpf-linker clang go gtk4 libbpf rustup
+rustup default stable
+rustup toolchain install nightly --component rust-src
+```
+
+Build the package and install it:
+
+```sh
+cargo build --workspace --release --locked
+(cd libs/platform/linux/ebpf && cargo +nightly build --release --locked --target bpfel-unknown-none -Z build-std=core)
+(cd frontend/apps/desktop && nsh package --target linux --out ../../../.local/desktop-package)
+(cd packaging/arch && makepkg --syncdeps)
+sudo pacman -U packaging/arch/wayline-*-x86_64.pkg.tar.zst
+```
+
+Then start the services as described under [Install](#linux).
+
+### macOS
+
+You also need Python 3 and the Xcode command-line tools (`xcode-select --install`).
+
+```sh
+python3 packaging/desktop.py --out .local/desktop
+open .local/desktop/WayLine.app
 ```
 
 ### Windows
 
-Download and run the `setup.exe` file from the [latest release](https://github.com/GalaxyBlender/wayline/releases/latest). The installer isn't signed. If SmartScreen appears, choose **More info → Run anyway**.
+You also need Python 3, the Visual Studio C++ Build Tools, and [Inno Setup](https://jrsoftware.org/isinfo.php) 6. First [build `wlbox.dll`](https://github.com/GalaxyBlender/wayline-libbox/blob/master/docs/platforms.md#windows), then run this in PowerShell with the directory of the DLL:
 
-### Updates
+```powershell
+$env:WLBOX_NATIVE_LIB_DIR = "C:\path\to\wlbox"
+python packaging/desktop.py --out .local/desktop
+```
 
-WayLine checks GitHub for a new version when it starts and once a day. To install one, choose **Settings → Updates → Update now**.
-
-## Get started
-
-1. Open **WayLine** from your app launcher, or run `wayline`.
-2. Choose **Proxies → Add proxy** and paste a share link. To use a subscription link, choose **+** next to WayLine instead.
-3. Choose **Rules → Add rule**, then select an application, a destination, and a route.
-4. Press the power button to start routing, then open a new connection in the application. It appears under **Connections** with the rule that applied.
-
-Connections that match no rule go direct. Change this under **Rules → Other connections**.
-
-## Documentation
-
-- [User guide](docs/user-guide.md): profiles, rules, DNS, the top bar widget, the command line, updates, and removal
-- [Architecture](docs/architecture.md): the processes, how capture works, and the design of DNS and routing
-- [Development](docs/development.md): builds, tests, packages, and releases
+The app and its installer are in `.local/desktop`.
 
 ## Contributing
 
-Report bugs and suggest features in [Issues](https://github.com/GalaxyBlender/wayline/issues). For a bug, include your kernel version and the [logs](docs/user-guide.md#files-and-logs), and remove any proxy addresses you want to keep private.
+Report bugs and suggest features in [Issues](https://github.com/GalaxyBlender/wayline/issues). For a bug, include your system version and the [logs](docs/user-guide.md#files-and-logs), and remove any proxy addresses you want to keep private.
 
-Before you open a pull request, run the [checks](docs/development.md#checks).
+To work on the code, see [Development](docs/development.md) and [Architecture](docs/architecture.md). Before you open a pull request, run the [checks](docs/development.md#checks).
 
 ## License
 
-WayLine is free software under [GPL-3.0-or-later](LICENSE). The eBPF programs and their shared data layouts in `libs/platform/linux/` are under the [MIT license](libs/platform/linux/LICENSE).
+WayLine is free software under [GPL-3.0-or-later](LICENSE). The code in `libs/platform/linux/` is under the [MIT license](libs/platform/linux/LICENSE).
 
 Proxy connections use [sing-box](https://github.com/SagerNet/sing-box) through [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox). sing-box has [its own copyright notice and terms](LICENSE.sing-box). WayLine is not affiliated with or endorsed by the sing-box project.
