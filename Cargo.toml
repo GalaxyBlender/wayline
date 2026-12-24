@@ -1,0 +1,31 @@
+[workspace]
+members = ["apps/linux-helper", "apps/service", "libs/platform/linux/abi", "libs/policy"]
+# Built for the BPF target with a nightly toolchain.
+exclude = ["libs/platform/linux/ebpf"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "GPL-3.0-or-later"
+publish = false
+repository = "https://github.com/GalaxyBlender/wayline"
+version = "0.8.0"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+
+[workspace.dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+libbox = { git = "https://github.com/GalaxyBlender/wayline-libbox", tag = "v0.1.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["rt", "net", "io-util", "macros", "time", "signal", "sync"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+wayline-linux-abi = { path = "libs/platform/linux/abi" }
+wayline-policy = { path = "libs/policy" }

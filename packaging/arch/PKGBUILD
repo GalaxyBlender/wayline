@@ -1,0 +1,41 @@
+pkgname=wayline
+pkgver=0.8.0
+pkgrel=1
+pkgdesc='Choose how each Linux app connects to the network'
+arch=('x86_64')
+url='https://github.com/GalaxyBlender/wayline'
+license=('GPL-3.0-or-later' 'MIT')
+depends=('gtk4' 'systemd' 'libbpf')
+makedepends=('clang' 'go')
+optdepends=('bubblewrap: launch glibc applications with scoped DNS' 'webkitgtk-6.0: NSH builds linked with WebKitGTK')
+options=('!strip' '!debug')
+
+package() {
+  local project="$startdir/../.."
+  local desktop="${WAYLINE_DESKTOP_BUILD:-$project/.local/desktop-package/WayLine}"
+
+  install -Dm755 "$project/target/release/waylined" "$pkgdir/usr/bin/waylined"
+  install -Dm755 "$project/target/release/waylinectl" "$pkgdir/usr/bin/waylinectl"
+  install -Dm755 "$project/target/release/wayline-linux-helper" "$pkgdir/usr/lib/wayline/wayline-linux-helper"
+  install -Dm644 "$project/libs/platform/linux/ebpf/target/bpfel-unknown-none/release/wayline-ebpf" "$pkgdir/usr/lib/wayline/wayline-ebpf"
+  install -Dm755 "$desktop/WayLine" "$pkgdir/usr/lib/wayline/WayLine"
+  cp -a "$desktop/nsh" "$pkgdir/usr/lib/wayline/"
+  ln -s ../lib/wayline/WayLine "$pkgdir/usr/bin/wayline"
+  install -Dm644 "$startdir/dev.wayline.app.desktop" "$pkgdir/usr/share/applications/dev.wayline.app.desktop"
+  install -Dm644 "$project/frontend/apps/desktop/wayline.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.wayline.app.svg"
+  install -Dm644 "$project/integrations/systemd/waylined.service" "$pkgdir/usr/lib/systemd/user/waylined.service"
+  install -Dm644 "$project/integrations/systemd/wayline-capture@.service" "$pkgdir/usr/lib/systemd/system/wayline-capture@.service"
+  install -d "$pkgdir/usr/share/wayline/omarchy"
+  cp -a "$project/integrations/omarchy/dev.wayline.bar" "$pkgdir/usr/share/wayline/omarchy/"
+  install -Dm644 "$project/LICENSE" "$pkgdir/usr/share/licenses/wayline/LICENSE"
+  install -Dm644 "$project/LICENSE.sing-box" "$pkgdir/usr/share/licenses/wayline/LICENSE.sing-box"
+  install -Dm644 "$project/frontend/apps/desktop/LICENSE.nsh" "$pkgdir/usr/share/licenses/wayline/LICENSE.nsh"
+  install -Dm644 "$project/frontend/apps/desktop/LICENSE.nsh-omarchy" "$pkgdir/usr/share/licenses/wayline/LICENSE.nsh-omarchy"
+  install -Dm644 "$project/frontend/apps/desktop/LICENSE.nsh-shadcn" "$pkgdir/usr/share/licenses/wayline/LICENSE.nsh-shadcn"
+  install -Dm644 "$project/libs/platform/linux/LICENSE" "$pkgdir/usr/share/licenses/wayline/LICENSE.ebpf"
+  install -Dm644 -t "$pkgdir/usr/share/doc/wayline" "$project/README.md" "$project/README.zh-CN.md"
+  install -Dm644 -t "$pkgdir/usr/share/doc/wayline/docs" "$project"/docs/*.md
+  install -Dm644 -t "$pkgdir/usr/share/doc/wayline/docs/images" "$project"/docs/images/*.png
+  ln -s ../../licenses/wayline/LICENSE "$pkgdir/usr/share/doc/wayline/LICENSE"
+  ln -s ../../licenses/wayline/LICENSE.sing-box "$pkgdir/usr/share/doc/wayline/LICENSE.sing-box"
+}

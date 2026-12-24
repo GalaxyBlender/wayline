@@ -1,0 +1,22 @@
+{
+  "tooltip": "WayLine · %1",
+  "offline": "Service unavailable",
+  "offlineHelp": "Start the service with systemctl --user start waylined.service",
+  "disconnected": "Capture helper disconnected",
+  "running": "Running",
+  "paused": "Paused",
+  "stopped": "Stopped",
+  "proxied": "Proxied",
+  "connections": "Connections",
+  "rate": "Rate",
+  "transferred": "Transferred",
+  "profiles": "Profiles",
+  "start": "Start routing",
+  "pause": "Pause routing",
+  "resume": "Resume routing",
+  "stop": "Stop routing",
+  "desktop": "Open WayLine",
+  "actionFailed": "WayLine could not complete the action",
+  "captureFailed": "Could not start routing. Check that the wayline-capture service is running",
+  "conflict": "The configuration changed. Try again"
+}

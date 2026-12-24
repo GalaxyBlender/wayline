@@ -1,0 +1,6 @@
+/.local/
+/packaging/arch/*.pkg.tar.*
+/packaging/arch/pkg/
+/packaging/arch/src/
+.nsh/
+target/

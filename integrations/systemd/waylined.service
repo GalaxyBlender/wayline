@@ -1,0 +1,12 @@
+[Unit]
+Description=WayLine user service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/waylined
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

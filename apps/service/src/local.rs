@@ -1,0 +1,55 @@
+use anyhow::{Context, Result, ensure};
+use std::{fs, io::Write, path::Path};
+
+#[cfg(unix)]
+#[path = "local/unix.rs"]
+mod platform;
+#[cfg(windows)]
+#[path = "local/windows.rs"]
+mod platform;
+
+#[cfg(target_os = "linux")]
+pub use platform::runtime;
+pub use platform::{Listener, config_path, connect, create_private_file, shutdown};
+
+#[derive(Clone, Copy)]
+pub struct Instance<'a>(Option<&'a str>);
+
+impl<'a> Instance<'a> {
+    pub fn new(name: Option<&'a str>) -> Result<Self> {
+        if let Some(name) = name {
+            ensure!(
+                !name.is_empty()
+                    && name.len() <= 20
+                    && name.bytes().all(|byte| byte.is_ascii_lowercase()
+                        || byte.is_ascii_digit()
+                        || byte == b'-'),
+                "Instance name must have 1–20 lowercase ASCII letters, digits or hyphens"
+            );
+        }
+        Ok(Self(name))
+    }
+
+    fn directory(self) -> String {
+        match self.0 {
+            Some(name) => format!("wayline-{name}"),
+            None => "wayline".into(),
+        }
+    }
+}
+
+/// Replaces a file that only the current user can read. The previous one
+/// stays in place when this fails.
+pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let mut name = path.file_name().context("Missing file name")?.to_owned();
+    name.push(format!(".{}.tmp", std::process::id()));
+    let temporary = path.with_file_name(name);
+    let mut file = create_private_file(&temporary).context("Create temporary file")?;
+    let result = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = result.and_then(|()| fs::rename(&temporary, path));
+    if result.is_err() {
+        let _ = fs::remove_file(temporary);
+    }
+    Ok(result?)
+}

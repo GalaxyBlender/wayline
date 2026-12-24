@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <title>WayLine</title>
+  <defs>
+    <linearGradient id="tile" x1="19" y1="8" x2="109" y2="122" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#263c59"/>
+      <stop offset="1" stop-color="#101a2b"/>
+    </linearGradient>
+    <linearGradient id="route" x1="35" y1="96" x2="93" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#49bdf4"/>
+      <stop offset="1" stop-color="#8bf8c4"/>
+    </linearGradient>
+  </defs>
+  <rect x="5" y="5" width="118" height="118" rx="31" fill="url(#tile)"/>
+  <rect x="6" y="6" width="116" height="116" rx="30" stroke="#7495b0" stroke-opacity=".46" stroke-width="2"/>
+  <path d="M34 39 48 88 64 56 80 88 94 39" stroke="url(#route)"
+        stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="34" cy="39" r="7" fill="#a2dfff"/>
+  <circle cx="64" cy="56" r="7" fill="#c6fbeb"/>
+  <circle cx="94" cy="39" r="7" fill="#b2ffdc"/>
+</svg>

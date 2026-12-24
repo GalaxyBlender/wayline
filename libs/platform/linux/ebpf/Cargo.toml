@@ -1,0 +1,22 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "wayline-ebpf"
+edition = "2024"
+version = "0.8.0"
+license = "MIT"
+publish = false
+
+[dependencies]
+aya-ebpf = "0.1.1"
+wayline-linux-abi = { path = "../abi" }
+
+[profile.release]
+panic = "abort"
+lto = true
+codegen-units = 1
+debug = 2
+
+[lints.rust]
+unsafe_op_in_unsafe_fn = "deny"

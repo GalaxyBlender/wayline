@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="112" viewBox="0 0 240 112" fill="none">
+  <defs>
+    <linearGradient id="wire" x1="0" y1="56" x2="240" y2="56" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#679af7" stop-opacity="0"/>
+      <stop offset=".19" stop-color="#679af7"/>
+      <stop offset=".8" stop-color="#22bfa4"/>
+      <stop offset="1" stop-color="#22bfa4" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="glow">
+      <stop stop-color="#20c5b0" stop-opacity=".28"/>
+      <stop offset="1" stop-color="#20c5b0" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <ellipse cx="120" cy="56" rx="100" ry="56" fill="url(#glow)"/>
+  <g stroke="url(#wire)" stroke-linecap="round">
+    <g opacity=".32">
+      <circle cx="120" cy="56" r="48"/>
+      <ellipse cx="120" cy="56" rx="24" ry="48"/>
+      <path d="M120 8v96M72 56h96M80 30q40 14 80 0M80 82q40-14 80 0"/>
+      <ellipse cx="120" cy="56" rx="76" ry="25" transform="rotate(-20 120 56)"/>
+      <path d="M4 43h42l17 17h15m83-3h18l18-18h40M0 73h38l13 13h23m98-12h18l9-9h41" stroke-dasharray="2 4"/>
+    </g>
+    <path d="M0 58h30l12-12h17l11 11h27m46 0h20l13-13h22l13 13h29" stroke-width="1.6" opacity=".8"/>
+    <path d="M21 86h18l13-13h28l16-16m47 0 18 18h19l11 11h30" opacity=".52"/>
+  </g>
+  <g fill="#78a4fb">
+    <circle cx="42" cy="46" r="3"/><circle cx="52" cy="73" r="2.3"/><circle cx="78" cy="33" r="2.5"/>
+    <circle cx="42" cy="46" r="7" opacity=".14"/><circle cx="58" cy="22" r="1.6"/><circle cx="14" cy="78" r="1.5"/>
+  </g>
+  <g fill="#21c5ac">
+    <circle cx="176" cy="44" r="3"/><circle cx="176" cy="44" r="7" opacity=".16"/>
+    <circle cx="198" cy="44" r="2.3"/><circle cx="161" cy="75" r="2.6"/><circle cx="184" cy="90" r="1.4"/>
+    <circle cx="168" cy="21" r="1.5"/><circle cx="213" cy="72" r="1.8"/>
+  </g>
+</svg>

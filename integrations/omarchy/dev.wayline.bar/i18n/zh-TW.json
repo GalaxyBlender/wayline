@@ -1,0 +1,22 @@
+{
+  "tooltip": "WayLine · %1",
+  "offline": "服務無法使用",
+  "offlineHelp": "使用 systemctl --user start waylined.service 啟動服務",
+  "disconnected": "接管程式已中斷",
+  "running": "執行中",
+  "paused": "已暫停",
+  "stopped": "已停止",
+  "proxied": "代理連線",
+  "connections": "全部連線",
+  "rate": "代理速率",
+  "transferred": "代理流量",
+  "profiles": "設定檔",
+  "start": "啟動分流",
+  "pause": "暫停分流",
+  "resume": "繼續分流",
+  "stop": "停止分流",
+  "desktop": "開啟 WayLine",
+  "actionFailed": "WayLine 無法完成此操作",
+  "captureFailed": "無法啟動分流，請確認 wayline-capture 服務正在執行",
+  "conflict": "設定已變更，請重試"
+}

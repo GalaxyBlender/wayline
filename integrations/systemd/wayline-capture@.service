@@ -1,0 +1,23 @@
+[Unit]
+Description=WayLine Linux capture helper for user %i
+BindsTo=user@%i.service
+After=user@%i.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/wayline/wayline-linux-helper --uid %i --cgroup /sys/fs/cgroup/user.slice/user-%i.slice --socket /run/wayline-%i/capture.sock --object /usr/lib/wayline/wayline-ebpf
+RuntimeDirectory=wayline-%i
+RuntimeDirectoryMode=0755
+Restart=on-failure
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_BPF CAP_NET_ADMIN CAP_PERFMON CAP_SYS_RESOURCE
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+
+[Install]
+WantedBy=user@%i.service

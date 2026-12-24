@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=WayLine
+Comment=Choose how each app connects to the network
+Exec=wayline
+Icon=dev.wayline.app
+StartupWMClass=dev.wayline.app
+Categories=Network;Settings;
+Terminal=false

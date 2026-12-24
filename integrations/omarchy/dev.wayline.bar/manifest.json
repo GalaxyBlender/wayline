@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.wayline.bar",
+  "name": "WayLine",
+  "version": "0.8.0",
+  "author": "WayLine",
+  "description": "See your connection activity and control WayLine from the top bar",
+  "kinds": ["bar-widget"],
+  "entryPoints": { "barWidget": "BarWidget.qml" },
+  "barWidget": {
+    "displayName": "WayLine",
+    "description": "See connection activity, pause routing, and switch profiles",
+    "category": "Tools",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
