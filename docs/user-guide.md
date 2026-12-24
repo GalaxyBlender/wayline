@@ -5,6 +5,7 @@ To install WayLine and set up your first rule, see the [README](../README.md#ins
 - [Profiles and subscriptions](#profiles-and-subscriptions)
 - [Proxies](#proxies)
 - [Rules and lists](#rules-and-lists)
+- [Start routing](#start-routing)
 - [Connections](#connections)
 - [Pause or stop routing](#pause-or-stop-routing)
 - [Localhost connections](#localhost-connections)
@@ -67,6 +68,17 @@ Use **Preview this rule** to check a rule before you save it, or **Test routing*
 
 Lists update on a schedule. If an update fails, WayLine keeps the previous version. To change the schedule or the proxy that downloads a list, open the rule's menu and choose **List details**. WayLine removes a list together with the last rule that uses it.
 
+## Start routing
+
+Press the power button. New connections of your applications use your rules from then on.
+
+On Windows and macOS, WayLine first needs your permission. It asks again after an update if this part of WayLine changed.
+
+- **Windows** asks you to let the WayLine helper make changes to the computer.
+- **macOS** needs version 15 or later, and WayLine in the **Applications** folder. Allow WayLine in **System Settings → General → Login Items & Extensions**, and then allow it to add a proxy configuration. Routing starts by itself afterwards.
+
+If WayLine says that this version can't route connections, you have a [preview](../README.md#supported-systems) without this part.
+
 ## Connections
 
 **Connections** opens on **Proxied**. Select **Direct** or **All** to include other traffic. The count and the live download and upload rates follow this filter. You can search by application, address, rule, or route, and sort by **Rule**. **Default** means that no rule matched and the profile's default route applied.
@@ -100,6 +112,16 @@ Choose a provider or enter your own HTTPS endpoint. Under **Advanced options**, 
 
 Applications that use their own encrypted DNS can hide the destination name from WayLine, so rules for domains may not match them.
 
+### Windows
+
+Most Windows applications leave lookups to the system, which keeps using the system's DNS. The settings above cover only applications that send DNS queries themselves. Rules for domains work for both, but a proxy receives the IP address instead of the name for lookups by the system.
+
+### macOS
+
+These settings aren't available, and names are looked up with the system's DNS. Rules for domains match if the application passes the name to the system, as apps that use Apple's own network libraries do. A proxy that looks up domains then receives the name as well. Command-line tools often look names up first, so WayLine only sees the IP address.
+
+### Linux
+
 Some kernels don't support capturing lookups through systemd-resolved. `wayline-ctl summary` then shows `"native_dns":false` while routing is running. Start an application with `wayline-ctl launch <command>` to make its lookups use port 53 instead. This needs the `bubblewrap` package.
 
 ## Omarchy top bar
@@ -130,9 +152,12 @@ The output is JSON. To send any other request, see the [control protocol](archit
 
 ## Files and logs
 
-- **Configuration:** `~/.config/wayline/config.json`, or `$XDG_CONFIG_HOME/wayline/config.json` if you set that variable. The file contains your proxy credentials.
-- **Service log:** `journalctl --user -u waylined`
-- **Capture log:** `journalctl -u "wayline-capture@$(id -u).service"`
+- **Configuration:** the file contains your proxy credentials.
+  - Linux: `~/.config/wayline/config.json`, or `$XDG_CONFIG_HOME/wayline/config.json` if you set that variable
+  - Windows: `%LOCALAPPDATA%\wayline\config.json`
+  - macOS: `~/Library/Application Support/wayline/config.json`
+- **Service log on Linux:** `journalctl --user -u waylined`
+- **Capture log on Linux:** `journalctl -u "wayline-capture@$(id -u).service"`
 
 ## Update
 
@@ -151,6 +176,16 @@ systemctl --user restart waylined.service
 Then press the power button to start routing again. If you use the Omarchy widget, run its [setup commands](#omarchy-top-bar) again to copy the new version.
 
 ## Uninstall
+
+### Windows
+
+Uninstall WayLine in **Settings → Apps → Installed apps**. If you started routing before, Windows asks for permission to remove the driver as well.
+
+### macOS
+
+Move WayLine from **Applications** to the Trash. macOS asks for permission to remove its extension as well.
+
+### Linux
 
 If you installed the Omarchy widget, remove it with `omarchy plugin remove dev.wayline.bar`. Close WayLine, then run:
 

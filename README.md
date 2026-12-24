@@ -31,7 +31,7 @@ Usually, an application can use a proxy only if it has its own proxy settings, o
 | System | Status |
 | --- | --- |
 | Arch Linux and distributions based on it, x86-64 | Supported. Tested on Linux 7.3 |
-| Windows 10 or later, x86-64 | Preview. You can edit profiles and test rules, but not route connections yet |
+| Windows 10 or later, x86-64 | Preview. You can edit profiles and test rules. The downloads can't route connections yet |
 | macOS 14 or later, Apple silicon and Intel | Preview, as on Windows |
 
 ## Install
@@ -66,7 +66,7 @@ Run the `setup.exe` file. The installer isn't signed, so SmartScreen may appear.
 
 WayLine looks for new versions by itself. To install one, choose **Settings → Updates → Update now**.
 
-To remove WayLine from Linux, see [Uninstall](docs/user-guide.md#uninstall).
+To remove WayLine, see [Uninstall](docs/user-guide.md#uninstall).
 
 ## Get started
 
@@ -129,6 +129,8 @@ python packaging/desktop.py --out .local/desktop
 ```
 
 The app and its installer are in `.local/desktop`.
+
+On macOS and Windows, routing also needs [signatures from Apple or Microsoft](docs/development.md#signing).
 
 ## Contributing
 

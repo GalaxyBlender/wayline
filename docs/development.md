@@ -46,7 +46,7 @@ target/debug/waylined --instance check --config /tmp/wayline-check/config.json
 target/debug/wayline-ctl --instance check summary
 ```
 
-To use it from the desktop app, set `WAYLINE_INSTANCE=check` and put the built `wayline-ctl` on `PATH`. A named instance captures connections only if you pass `--helper` with the path of a helper's socket.
+To use it from the desktop app, set `WAYLINE_INSTANCE=check` and put the built `wayline-ctl` on `PATH`. On Linux, a named instance captures connections only if you pass `--helper` with the path of a helper's socket. On Windows and macOS, one instance per user can capture at a time.
 
 To test the interface, run `nsh test App.tsx --target linux` from `frontend/apps/desktop` with the same variables, and pass the steps on standard input.
 
@@ -62,8 +62,6 @@ This changes `Cargo.lock`. Don't commit that change. When the libbox change is r
 
 ## Windows and macOS
 
-The service, the command line, and the desktop app run on Windows and macOS, but capture isn't available there. You can edit the configuration and preview rules.
-
 Build and test without the Linux helper:
 
 ```sh
@@ -72,7 +70,47 @@ cargo test -p wayline-service --locked
 
 On Windows, set `WLBOX_NATIVE_LIB_DIR` for this too.
 
-[Building the app](../README.md#build-from-source) on these systems puts the service inside. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder, a ZIP file, and an installer. Check that the app starts its service and that the service ends with it:
+### The Windows driver
+
+This builds the unsigned `target/windows-driver/wayline.sys` on Linux or Windows. It needs `clang-cl` and `lld-link` from LLVM 18 or later, and downloads the Windows Driver Kit:
+
+```sh
+python3 packaging/windows_driver.py
+```
+
+Windows loads a driver only with a signature from Microsoft, or with a test signature on a test machine. Use a virtual machine for this: a bug in a driver stops the whole system. In the machine:
+
+1. Turn Secure Boot off, run `bcdedit /set testsigning on`, and restart.
+2. Create a certificate with `New-SelfSignedCertificate -Type CodeSigningCert`, add it to the trusted root certificates, and sign `wayline.sys` with `Set-AuthenticodeSignature`.
+3. Set `WAYLINE_DRIVER` to the full path of the signed `wayline.sys`, and build `wayline-service` and `wayline-windows-helper`. The helper then contains the driver.
+4. Put `waylined.exe`, `wayline-ctl.exe`, `wayline-windows-helper.exe`, and `wlbox.dll` in one directory, and run `wayline-windows-helper install`.
+
+The traffic check sends real TCP, UDP, and DNS traffic from test applications. Run it as an administrator with Python 3, with the directory of the programs:
+
+```powershell
+python tests\windows_capture.py C:\path\to\programs
+```
+
+Also run it with Driver Verifier on (`verifier /standard /driver wayline.sys`) after a change to the driver.
+
+### The macOS extension
+
+```sh
+python3 packaging/macos_extension.py
+```
+
+macOS loads the extension only as part of an app that is signed with a certificate from Apple. Without one, you can still test its code. This check runs it in a normal program, which gets the connections of test applications from a library that is loaded into them:
+
+```sh
+cargo build -p wayline-service --locked
+python3 tests/macos_capture.py target/debug
+```
+
+It needs a Python that allows such libraries, such as the one from Homebrew. It doesn't cover what macOS does itself: which connections it reports, the permission of the user, and the start of the extension.
+
+### The desktop app
+
+[Building the app](../README.md#build-from-source) on these systems puts the service inside. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder, a ZIP file, and an installer. It can't route connections, because that needs the [signatures](#signing) for the driver or the extension. Check that the app starts its service and that the service ends with it:
 
 ```sh
 python3 tests/desktop.py .local/desktop
@@ -86,11 +124,11 @@ Set the version in all of these files:
 
 - `Cargo.toml`
 - `libs/platform/linux/abi/Cargo.toml` and `libs/platform/linux/ebpf/Cargo.toml`
-- `frontend/apps/desktop/nsh.json`
+- `frontend/apps/desktop/nsh.json` and `frontend/apps/desktop/ext/wayline-native/Cargo.toml`
 - `integrations/omarchy/dev.wayline.bar/manifest.json`
 - `packaging/arch/PKGBUILD`
 
-Build once without `--locked` in the root and in `libs/platform/linux/ebpf` to update both `Cargo.lock` files, then commit and push. To try the packages first, run the **Release** workflow by hand. It builds everything without publishing.
+Build once without `--locked` in the root and in `libs/platform/linux/ebpf` to update both `Cargo.lock` files, and `nsh check` in `frontend/apps/desktop` for the one of the native module. Then commit and push. To try the packages first, run the **Release** workflow by hand. It builds everything without publishing.
 
 Then push an annotated tag. Its message becomes the release notes:
 
@@ -106,5 +144,22 @@ GitHub cancels a macOS job when no Mac is free for 15 minutes. Choose **Re-run f
 ### Signing
 
 - **Updates** are signed with the repository secret `UPDATE_KEY`, made with `nsh keygen`. Its public key is in `nsh.json`. Keep a copy of the secret key: without it, installed apps refuse every later release.
-- **The macOS app** has an ad hoc signature, so users have to allow it once. To avoid that, join the Apple Developer Program, sign with a Developer ID certificate, and notarize the app ([guide](https://nsh.dev/docs/packaging#sign-notarize-and-distribute)).
-- **The Windows installer** has no signature, which SmartScreen warns about.
+- **The macOS app** has an ad hoc signature, so users have to allow it once, and it doesn't contain the network extension. To change both, join the Apple Developer Program and create:
+  - A Developer ID Application certificate.
+  - The app IDs `dev.wayline.app`, with the capabilities System Extension and Network Extensions, and `dev.wayline.app.capture`, with Network Extensions and the app group `group.dev.wayline.app`.
+  - A Developer ID provisioning profile for each of them.
+
+  Then build the app with them, and [notarize](https://nsh.dev/docs/packaging#notarize-and-staple) it. Pack `WayLine.app` again under the same name after stapling.
+
+  ```sh
+  python3 packaging/desktop.py --out .local/desktop --sign "Developer ID Application: …" \
+    --profile app.provisionprofile --extension-profile extension.provisionprofile
+  ```
+
+- **The Windows driver** needs a signature from Microsoft. This takes an EV certificate and an account for the [Windows Hardware Developer Program](https://learn.microsoft.com/windows-hardware/drivers/dashboard/hardware-program-register). Pack the files of the workflow's `unsigned-driver` artifact into a CAB file, sign it with the EV certificate, and submit it for [attestation signing](https://learn.microsoft.com/windows-hardware/drivers/dashboard/code-signing-attestation). Then build the app with the driver that you get back. `--sign` signs the helper and the installer with the same certificate, so that Windows shows your name when it asks the user for permission. It needs `signtool` from the Windows SDK:
+
+  ```powershell
+  python packaging/desktop.py --out .local/desktop --driver C:\path\to\wayline.sys --sign "Your Company"
+  ```
+
+- **The Windows installer** has no signature without `--sign`, which SmartScreen warns about.

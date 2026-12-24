@@ -31,7 +31,7 @@ WayLine 是一款无需 TUN 的分应用代理客户端。你可以决定哪些�
 | 系统 | 状态 |
 | --- | --- |
 | Arch Linux 及其衍生发行版，x86-64 | 正式支持，在 Linux 7.3 上测试 |
-| Windows 10 及以上，x86-64 | 预览版，可以编辑配置和测试规则，还不能分流连接 |
+| Windows 10 及以上，x86-64 | 预览版，可以编辑配置和测试规则，下载的版本还不能分流连接 |
 | macOS 14 及以上，Apple 芯片和 Intel | 预览版，与 Windows 相同 |
 
 ## 安装
@@ -66,7 +66,7 @@ sudo systemctl enable --now "wayline-capture@$(id -u).service"
 
 WayLine 会自动检查新版本。在**设置 → 更新**中点击**立即更新**即可安装。
 
-要从 Linux 上卸载，请查看[卸载说明](docs/user-guide.md#uninstall)（英文）。
+要卸载 WayLine，请查看[卸载说明](docs/user-guide.md#uninstall)（英文）。
 
 ## 开始使用
 
@@ -129,6 +129,8 @@ python packaging/desktop.py --out .local/desktop
 ```
 
 应用和安装程序在 `.local/desktop` 中。
+
+在 macOS 和 Windows 上分流，还需要 [Apple 或微软的签名](docs/development.md#signing)（英文）。
 
 ## 参与贡献
 
