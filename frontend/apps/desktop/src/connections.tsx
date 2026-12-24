@@ -6,6 +6,7 @@ import {
   ArrowDown, ArrowUp, ArrowUpRight, Ban, ChevronDown, ChevronRight, ChevronUp, CornerDownRight, GitBranch, Globe, Layers,
   LayoutList, Monitor, Power, Search, Server, Waypoints, WifiOff,
 } from "nsh-icon-lucide";
+import { captureUnavailable } from "./capture";
 import type { Connection, Snapshot } from "./client";
 import { routeName, RuleEditor } from "./rules";
 import { actionName, Editor, Empty, Header, pageInset, pageWidth, SearchField, type Model } from "./ui";
@@ -202,10 +203,10 @@ export function Connections(props: { model: Model; go: (page: "rules" | "proxies
         <If when={!model.online()}>
           <Empty icon={WifiOff} title={t(model.current() ? "offline" : "loading")} detail={t("serviceHelp")} />
         </If>
-        <If when={model.online() && model.current()?.summary.capture_backend === "unsupported"}>
+        <If when={model.online() && captureUnavailable(model.current()?.summary)}>
           <Empty icon={WifiOff} title={t("captureUnavailable")} action={<Button label={t("rules")} leading={<Icon icon={GitBranch} />} variant="outline" onPress={() => props.go("rules")} />} />
         </If>
-        <If when={model.online() && model.current()?.summary.capture_backend !== "unsupported"}>
+        <If when={model.online() && !captureUnavailable(model.current()?.summary)}>
           <If when={raw().length === 0 && engine() === "stopped"}>
             <Scroll class="flex-1"><View class="gap-4">
             <Empty illustration icon={Waypoints} title={t("notStarted")} detail={t("notStartedHelp")} action={

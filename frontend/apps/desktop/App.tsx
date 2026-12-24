@@ -4,6 +4,7 @@ import process from "process";
 import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuTrigger, toast, Toaster } from "nsh-shadcn";
 import { Icon } from "nsh-icon";
 import { Activity, GitBranch, Pause, Play, Power, Server, Settings as SettingsIcon } from "nsh-icon-lucide";
+import { captureUnavailable, prepareCapture } from "./src/capture";
 import { request, RequestError, snapshot, type Config, type Failure, type Snapshot } from "./src/client";
 import { Connections, sampleRates } from "./src/connections";
 import { translate, type Key } from "./src/locale";
@@ -38,6 +39,7 @@ function WayLine() {
   const ready = () => online() && !busy();
   const initial = signal(true);
   const confirmStop = signal(false);
+  const approval = signal(false);
   const editor = signal<{ render: EditorFactory } | null>(null);
   const wide = () => sidebarWidth() > 0;
   const low = () => windowSize().height < 460;
@@ -47,7 +49,7 @@ function WayLine() {
     return translate(key, choice && choice !== "system" ? choice : locale());
   };
   const engine = () => online() ? current()?.summary.engine ?? "stopped" : "offline";
-  const unsupported = () => current()?.summary.capture_backend === "unsupported";
+  const unsupported = () => captureUnavailable(current()?.summary);
   const stableConfig = (next: Config) => {
     const existing = config();
     // Failed updates change no revision.
@@ -58,6 +60,7 @@ function WayLine() {
   let reading = false;
   let sampledAt = 0;
   let mutation = 0;
+  let starts = 0;
 
   async function refresh() {
     if (reading) return;
@@ -75,7 +78,7 @@ function WayLine() {
           || !stableConfig(result.config)) config.set(result.config);
         current.set(result);
         rates.set(sample);
-        if (initial() && result.summary.capture_backend === "unsupported") page.set("rules");
+        if (initial() && captureUnavailable(result.summary)) page.set("rules");
         online.set(true);
       });
     } catch {
@@ -126,9 +129,21 @@ function WayLine() {
     error.set(null);
   };
   const manage = () => { page.set("profiles"); error.set(null); };
+  const start = async () => {
+    const attempt = ++starts;
+    error.set(null);
+    const obstacle = await prepareCapture(current()?.summary, () => approval.set(true));
+    // The approval can take a while, and another attempt asks for it again.
+    if (!alive || attempt !== starts) return;
+    approval.set(false);
+    if (obstacle) { error.set(obstacle); return; }
+    // The user may have changed something else in the meantime.
+    while (busy()) await new Promise((done) => setTimeout(done, 50));
+    if (alive && attempt === starts) await run("start");
+  };
   const primary = () => {
     const phase = engine();
-    void run(phase === "running" ? "pause" : phase === "paused" ? "resume" : "start");
+    void (phase === "running" ? run("pause") : phase === "paused" ? run("resume") : start());
   };
   const updates = createUpdates();
   let announced: string | undefined;
@@ -224,6 +239,9 @@ function WayLine() {
           </View>
           {renderNav(false)}
         </View>
+      </If>
+      <If when={approval() && !error()}>
+        <View class="border-b border-border bg-muted px-4 py-2"><Text class="text-sm text-foreground">{t("extensionApproval")}</Text></View>
       </If>
       <If when={error() && !editor() && !confirmStop()}>
         <View class="border-b border-border bg-muted px-4 py-2"><Text class="text-sm text-destructive">{t(error()!)}</Text></View>

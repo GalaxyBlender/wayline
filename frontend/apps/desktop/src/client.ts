@@ -1,5 +1,6 @@
 import { appInfo, platform } from "nsh";
 import process, { type ChildProcess, type SpawnOptions } from "process";
+import type { Obstacle } from "wayline-native";
 import type { Key } from "./locale";
 
 export type Named = { id: string; name: string };
@@ -47,9 +48,9 @@ export type Report = { accepted: number; exceptions: number; skipped: number; un
 export type Source = Named & { format: string; report: Report; remote: Remote | null };
 export type Summary = {
   engine: "running" | "paused" | "stopped" | "disconnected";
-  capture_backend?: string;
+  capture_backend?: "linux" | "windows" | "macos";
   managed_dns?: boolean;
-  helper_present: boolean; pid: number; session?: string; revision: number; profiles: Named[]; profile: Named;
+  helper_present: boolean; helper_bundled?: boolean; pid: number; session?: string; revision: number; profiles: Named[]; profile: Named;
   traffic: { active_connections: number; active_proxied: number; proxy_bytes: number; uncorrelated: number };
 };
 export type Config = {
@@ -63,9 +64,11 @@ export type Snapshot = { summary: Summary; config: Config; connections: Connecti
 type Reply<T> = { v: number; ok: true; data: T } | { v: number; ok: false; error: string; code: string };
 
 /** What went wrong. The keys of the service's codes, which name a message each. */
-export type Failure = (typeof failures)[keyof typeof failures];
+export type Failure = (typeof failures)[keyof typeof failures] | (typeof obstacles)[Obstacle];
 const failures = {
-  action_failed: "actionFailed", capture_failed: "captureFailed", conflict: "conflict", content_too_large: "contentTooLarge",
+  action_failed: "actionFailed", capture_failed: "captureFailed",
+  capture_missing: platform.os === "linux" ? "helperMissing" : "captureFailed", capture_outdated: "captureOutdated",
+  conflict: "conflict", content_too_large: "contentTooLarge",
   download_failed: "downloadFailed", download_proxy_unavailable: "downloadProxyUnavailable", export_failed: "exportFailed",
   invalid_dns: "invalidDns", invalid_name: "invalidName", invalid_ports: "invalidPorts", invalid_proxy: "invalidProxy",
   invalid_target: "invalidTarget", list_invalid: "listInvalid", list_pending: "listPending", malformed_link: "malformedLink",
@@ -73,6 +76,11 @@ const failures = {
   subscription_preview_expired: "subscriptionPreviewExpired", unsupported_content: "unsupportedContent",
   unsupported_proxy: "unsupportedProxy", offline: "offline",
 } as const satisfies Record<string, Key>;
+
+/** What stands in the way of the part of the app that captures connections. */
+export const obstacles = {
+  location: "extensionLocation", denied: "captureDenied", restart: "captureRestart", system: "extensionSystem", failed: "captureFailed",
+} as const satisfies Record<Obstacle, Key>;
 
 export class RequestError extends Error {
   readonly failure: Failure;
@@ -89,9 +97,13 @@ let service: ChildProcess | null = null;
 let held = false;
 
 function run(program: "wayline-ctl" | "waylined", args: string[], options: SpawnOptions) {
-  const command = bundled ? `asset:/bin/${platform.os}/${program}${platform.os === "windows" ? ".exe" : ""}` : program;
   const instance = process.env.WAYLINE_INSTANCE;
-  const child = process.spawn(command, instance ? ["--instance", instance, ...args] : args, options);
+  return spawn(program, instance ? ["--instance", instance, ...args] : args, options);
+}
+
+function spawn(program: string, args: string[], options: SpawnOptions) {
+  const command = bundled ? `asset:/bin/${platform.os}/${program}${platform.os === "windows" ? ".exe" : ""}` : program;
+  const child = process.spawn(command, args, options);
   children.add(child);
   child.on("exit", () => children.delete(child));
   return child;
@@ -139,6 +151,16 @@ export async function snapshot(): Promise<Snapshot> {
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+}
+
+/** Installs or updates the driver, for which Windows asks the user. Does nothing if it is up to date. */
+export function installDriver() {
+  const child = spawn("wayline-windows-helper", ["install"], { lines: true });
+  child.on("stderr", (line) => console.log(line));
+  return new Promise<Obstacle | null>((resolve) => child.on("exit", ({ code }) => {
+    // ERROR_CANCELLED and ERROR_SUCCESS_REBOOT_REQUIRED
+    resolve(code === 0 ? null : code === 1223 ? "denied" : code === 3010 ? "restart" : "failed");
+  }));
 }
 
 /** Installs the latest release over the installed Linux package. It opens once this app quits. */

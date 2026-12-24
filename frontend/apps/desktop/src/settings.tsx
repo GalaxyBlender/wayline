@@ -6,6 +6,7 @@ import {
 } from "nsh-icon-lucide";
 import { Badge, Button, Select, Switch, toast } from "nsh-shadcn";
 import appIcon from "../wayline.png";
+import { captureUnavailable } from "./capture";
 import type { Connection, DnsSettings } from "./client";
 import { size } from "./connections";
 import { ProxyEditor, proxyOption } from "./proxy-editor";
@@ -129,18 +130,16 @@ export function Settings(props: { model: Model; updates: Updates; omarchy: boole
             t(config()?.profile.dns.mode === "auto" ? "autoDns" : config()?.profile.dns.mode === "proxy_query" ? "proxy_query" : "system")}</Text>
           <Icon icon={ChevronRight} size={16} class="text-muted-foreground" />
         </View>
-        <If when={summary()?.capture_backend === "linux"}>
-          <View class={`${row} border-t border-border`}>
-            <Mark icon={Monitor} tone="blue" />
-            <View class="min-w-0 flex-1 gap-1">
-              <Text class="text-sm font-medium text-foreground">{t("bypassLoopback")}</Text>
-              <Text class="text-xs text-muted-foreground">{t("bypassLoopbackHelp")}</Text>
-            </View>
-            <Switch checked={config()?.bypass_loopback ?? false} accessibilityLabel={t("bypassLoopback")}
-              disabled={!model.ready()} onCheckedChange={({ checked }) =>
-                void model.apply({ type: "bypass_loopback", enabled: checked })} />
+        <View class={`${row} border-t border-border`}>
+          <Mark icon={Monitor} tone="blue" />
+          <View class="min-w-0 flex-1 gap-1">
+            <Text class="text-sm font-medium text-foreground">{t("bypassLoopback")}</Text>
+            <Text class="text-xs text-muted-foreground">{t("bypassLoopbackHelp")}</Text>
           </View>
-        </If>
+          <Switch checked={config()?.bypass_loopback ?? false} accessibilityLabel={t("bypassLoopback")}
+            disabled={!model.ready()} onCheckedChange={({ checked }) =>
+              void model.apply({ type: "bypass_loopback", enabled: checked })} />
+        </View>
         <UpdatesRow model={model} updates={props.updates} class={`${row} flex-wrap border-t border-border`} />
       </Surface>
     </View>
@@ -200,6 +199,9 @@ function DnsEditor(props: { model: Model; values: DnsSettings; close: () => void
       { value: "auto", title: t("autoDns"), icon: Waypoints, hint: t("autoDnsHelp") },
       { value: "proxy_query", title: t("proxy_query"), icon: GlobeLock, hint: t("viaDnsHelp") },
     ]} />
+    <If when={needsProxy() && model.current()?.summary.capture_backend === "windows"}>
+      <Text class="text-sm text-muted-foreground">{t("windowsDnsHelp")}</Text>
+    </If>
     <If when={needsProxy()}>
       <If when={model.config()?.profile.proxies.length} else={<Button label={t("addProxy")} icon="plus" variant="outline" onPress={() => addingProxy.set(true)} />}>
         <PickerField label={t("proxies")} value={proxy()} set={proxy.set} options={(model.config()?.profile.proxies ?? []).map(proxyOption)} />
@@ -277,7 +279,7 @@ function Diagnostics(props: { model: Model; close: () => void }) {
   const { model, close } = props;
   const { t } = model;
   const summary = () => model.current()?.summary;
-  const guidance = () => !model.online() ? "serviceHelp" : summary()?.capture_backend === "unsupported" ? "captureUnavailable"
+  const guidance = () => !model.online() ? "serviceHelp" : captureUnavailable(summary()) ? "captureUnavailable"
     : summary()?.engine === "disconnected" ? "routingDisconnectedHelp" : summary()?.engine === "paused" ? "pausedHelp"
       : summary()?.engine === "stopped" ? "notStartedHelp" : null;
   return <Editor model={model} icon={Wrench} title={t("technical")} close={close} footer={<Button label={t("copy")} icon="copy" onPress={async () => {
