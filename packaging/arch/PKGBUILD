@@ -1,5 +1,5 @@
 pkgname=wayline
-pkgver=0.9.1
+pkgver=0.9.2
 pkgrel=1
 pkgdesc='Choose how each Linux app connects to the network'
 arch=('x86_64')
@@ -26,6 +26,7 @@ package() {
   install -Dm644 "$startdir/dev.wayline.app.desktop" "$pkgdir/usr/share/applications/dev.wayline.app.desktop"
   install -Dm644 "$project/frontend/apps/desktop/wayline.svg" "$pkgdir/usr/share/icons/hicolor/scalable/apps/dev.wayline.app.svg"
   install -Dm644 "$project/integrations/systemd/waylined.service" "$pkgdir/usr/lib/systemd/user/waylined.service"
+  install -Dm644 "$project/integrations/systemd/wayline-routing.service" "$pkgdir/usr/lib/systemd/user/wayline-routing.service"
   install -Dm644 "$project/integrations/systemd/wayline-capture@.service" "$pkgdir/usr/lib/systemd/system/wayline-capture@.service"
   install -d "$pkgdir/usr/share/wayline/omarchy"
   cp -a "$project/integrations/omarchy/dev.wayline.bar" "$pkgdir/usr/share/wayline/omarchy/"

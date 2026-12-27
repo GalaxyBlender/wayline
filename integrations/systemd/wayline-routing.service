@@ -1,0 +1,13 @@
+[Unit]
+Description=Start WayLine routing at login
+Requires=waylined.service
+After=waylined.service
+
+[Service]
+# Let login finish while the system manager starts the capture helper.
+Type=exec
+ExecStart=/usr/bin/wayline-ctl start --at-login
+StandardOutput=null
+
+[Install]
+WantedBy=default.target

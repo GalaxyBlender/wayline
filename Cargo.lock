@@ -1677,7 +1677,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-linux-abi"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "aya",
  "serde",
@@ -1687,7 +1687,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-linux-helper"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "aya",
@@ -1701,7 +1701,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-policy"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "base64",
  "serde",
@@ -1711,7 +1711,7 @@ dependencies = [
 
 [[package]]
 name = "wayline-service"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "block2",
@@ -1740,14 +1740,14 @@ dependencies = [
 
 [[package]]
 name = "wayline-windows-abi"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "wayline-windows-helper"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "serde_json",

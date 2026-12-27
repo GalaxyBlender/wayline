@@ -62,12 +62,14 @@ function WayLine() {
   let mutation = 0;
   let starts = 0;
 
-  async function refresh() {
+  async function refresh(retry = false) {
     if (reading) return;
     reading = true;
     const started = mutation;
     try {
-      const result = await snapshot();
+      // Try activation on open, loss of a live connection and explicit retry.
+      // After failure, background refreshes only observe the service.
+      const result = await snapshot(initial() || online() || retry);
       if (!alive || started !== mutation) return;
       const now = Date.now();
       const previous = current();
@@ -183,7 +185,7 @@ function WayLine() {
     <Text class="min-w-0 shrink text-[13px] font-medium text-sidebar-foreground">{t(engine())}</Text>
     <If when={wide()}><View class="flex-1" /></If>
     <If when={!online() && !initial()}>
-      <Button size="icon-sm" variant="outline" icon="refresh-cw" accessibilityLabel={t("buttonRetry")} tooltip={<Hint text={t("buttonRetry")} />} onPress={() => void refresh()} />
+      <Button size="icon-sm" variant="outline" icon="refresh-cw" accessibilityLabel={t("buttonRetry")} tooltip={<Hint text={t("buttonRetry")} />} onPress={() => void refresh(true)} />
     </If>
     <If when={online() && !unsupported()}>
       <If when={!hub()}>

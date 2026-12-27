@@ -1,7 +1,7 @@
 {
   "tooltip": "WayLine · %1",
   "offline": "Service unavailable",
-  "offlineHelp": "Start the service with systemctl --user start waylined.service",
+  "offlineHelp": "Open WayLine to start the service",
   "disconnected": "Capture helper disconnected",
   "running": "Running",
   "paused": "Paused",
@@ -17,6 +17,6 @@
   "stop": "Stop routing",
   "desktop": "Open WayLine",
   "actionFailed": "WayLine could not complete the action",
-  "captureFailed": "Could not start routing. Check that the wayline-capture service is running",
+  "captureFailed": "Could not start routing. Open WayLine to try again",
   "conflict": "The configuration changed. Try again"
 }

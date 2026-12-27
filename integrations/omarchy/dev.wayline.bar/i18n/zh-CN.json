@@ -1,7 +1,7 @@
 {
   "tooltip": "WayLine · %1",
   "offline": "服务不可用",
-  "offlineHelp": "使用 systemctl --user start waylined.service 启动服务",
+  "offlineHelp": "打开 WayLine 即可启动服务",
   "disconnected": "接管程序已断开",
   "running": "运行中",
   "paused": "已暂停",
@@ -17,6 +17,6 @@
   "stop": "停止分流",
   "desktop": "打开 WayLine",
   "actionFailed": "WayLine 无法完成此操作",
-  "captureFailed": "无法启动分流，请确认 wayline-capture 服务正在运行",
+  "captureFailed": "无法启动分流，请打开 WayLine 重试",
   "conflict": "配置已变化，请重试"
 }

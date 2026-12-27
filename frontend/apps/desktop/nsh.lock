@@ -41,7 +41,7 @@
     },
     {
       "name": "wayline-native",
-      "version": "0.9.1",
+      "version": "0.9.2",
       "path": "ext/wayline-native",
       "module": "wayline-native"
     }

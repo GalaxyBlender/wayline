@@ -17,7 +17,7 @@ command line ─┘                                       │
 - **`waylined`** runs as your user. It holds the configuration, decides the route of each connection, and relays it.
 - **Capture** is the only part that needs more rights than your account has, and the only part that differs between systems. It tells `waylined` which process opened a connection and where the connection was going. It never sees rules, proxies, or credentials. See [Capture](#capture).
 - **`wayline-ctl`** sends requests to `waylined`. The desktop app and the bar widget use it too.
-- **The desktop app** starts its own `waylined` on Windows and macOS and stops it when you quit. On Linux, systemd runs the service.
+- **The desktop app** starts its own `waylined` on Windows and macOS and stops it when you quit. On Linux, `wayline-ctl open` asks systemd to start `waylined.service` if its socket is unavailable. `wayline-ctl start` can also request authorization to start `wayline-capture@<uid>.service` when capture is missing. Named instances never manage these services.
 - **[WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox)** runs inside `waylined` and makes every proxied connection. It is a separate project that other applications can use.
 
 ## Source layout
@@ -61,6 +61,8 @@ When the service stops or loses its connection to capture, new connections take 
 The service and capture check each other's version. If they differ, the service refuses to start capture with the code `capture_outdated`. If that part of WayLine isn't running, the code is `capture_missing`.
 
 ### Linux
+
+The login switches read systemd's enabled units. The user manager starts `waylined.service`, and the system manager starts the account's capture helper after `user@<uid>.service`. The optional `wayline-routing.service` runs once per login. It waits for both sockets without prompting for authorization or holding up the login target. Changing these settings leaves active connections alone.
 
 The eBPF programs run when an application opens a connection. They record the original destination and redirect the connection to a local port of `waylined`. The service asks the helper for that destination, finds the process, and evaluates the rules.
 

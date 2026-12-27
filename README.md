@@ -40,13 +40,13 @@ Download the file for your system from the [latest release](https://github.com/G
 
 ### Linux
 
-In the download folder, install the `.pkg.tar.zst` package and start WayLine's services for your account:
+In the download folder, install the `.pkg.tar.zst` package:
 
 ```sh
 sudo pacman -U wayline-*-x86_64.pkg.tar.zst
-systemctl --user enable --now waylined.service
-sudo systemctl enable --now "wayline-capture@$(id -u).service"
 ```
+
+Open WayLine to start its user service. Press the power button to start routing and authorize the capture service if asked. Under **Settings → General**, turn on **Start at login** to start both services in the background. To apply your rules automatically as well, turn on **Start routing at login**.
 
 ### Windows
 
@@ -108,7 +108,7 @@ cargo build --workspace --release --locked
 sudo pacman -U packaging/arch/wayline-*-x86_64.pkg.tar.zst
 ```
 
-Then start the services as described under [Install](#linux).
+Then open WayLine as described under [Install](#linux).
 
 ### macOS
 

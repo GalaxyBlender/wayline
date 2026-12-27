@@ -1,4 +1,6 @@
 #[cfg(target_os = "linux")]
+mod services;
+#[cfg(target_os = "linux")]
 mod update;
 
 use anyhow::{Context, Result, ensure};
@@ -29,7 +31,20 @@ struct Args {
 enum Command {
     Summary,
     Snapshot,
-    Start,
+    Start {
+        #[cfg(target_os = "linux")]
+        #[arg(long, hide = true)]
+        at_login: bool,
+    },
+    #[cfg(target_os = "linux")]
+    #[command(hide = true)]
+    Open,
+    #[cfg(target_os = "linux")]
+    /// Show or change what starts at login for this account.
+    Autostart {
+        #[arg(value_enum)]
+        mode: Option<services::Mode>,
+    },
     Stop,
     Pause,
     Resume,
@@ -61,7 +76,24 @@ async fn main() -> Result<()> {
     let request = match args.command {
         Command::Summary => json!({ "v": VERSION, "op": "summary" }),
         Command::Snapshot => json!({ "v": VERSION, "op": "snapshot" }),
-        Command::Start => json!({ "v": VERSION, "op": "start" }),
+        #[cfg(target_os = "linux")]
+        Command::Start { at_login } if args.instance.is_none() => {
+            return services::activate(instance, "start", at_login).await;
+        }
+        Command::Start { .. } => json!({ "v": VERSION, "op": "start" }),
+        #[cfg(target_os = "linux")]
+        Command::Open => {
+            ensure!(args.instance.is_none(), "Cannot open a named instance");
+            return services::activate(instance, "desktop_snapshot", false).await;
+        }
+        #[cfg(target_os = "linux")]
+        Command::Autostart { mode } => {
+            ensure!(
+                args.instance.is_none(),
+                "Named instances have no login settings"
+            );
+            return services::autostart(mode);
+        }
         Command::Stop => json!({ "v": VERSION, "op": "stop" }),
         Command::Pause => json!({ "v": VERSION, "op": "pause" }),
         Command::Resume => json!({ "v": VERSION, "op": "resume" }),

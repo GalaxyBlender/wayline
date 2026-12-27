@@ -66,7 +66,7 @@ type Reply<T> = { v: number; ok: true; data: T } | { v: number; ok: false; error
 /** What went wrong. The keys of the service's codes, which name a message each. */
 export type Failure = (typeof failures)[keyof typeof failures] | (typeof obstacles)[Obstacle];
 const failures = {
-  action_failed: "actionFailed", capture_failed: "captureFailed",
+  action_failed: "actionFailed", capture_failed: "captureFailed", cancelled: "captureDenied",
   capture_missing: platform.os === "linux" ? "helperMissing" : "captureFailed", capture_outdated: "captureOutdated",
   conflict: "conflict", content_too_large: "contentTooLarge",
   download_failed: "downloadFailed", download_proxy_unavailable: "downloadProxyUnavailable", export_failed: "exportFailed",
@@ -92,6 +92,7 @@ export class RequestError extends Error {
 
 // The apps for macOS and Windows carry the service, which runs as long as they do.
 const bundled = platform.os !== "linux" && !appInfo().development;
+export const systemServices = platform.os === "linux" && !process.env.WAYLINE_INSTANCE;
 const children = new Set<ChildProcess>();
 let service: ChildProcess | null = null;
 let held = false;
@@ -139,18 +140,26 @@ function decode<T>(stdout: string, stderr: string): T {
   return reply.data;
 }
 
-export async function snapshot(): Promise<Snapshot> {
+export async function snapshot(activate: boolean): Promise<Snapshot> {
   for (let attempt = 0; ; attempt++) {
     try {
       return await request("desktop_snapshot");
     } catch (error) {
       const offline = error instanceof RequestError && error.code === "offline";
-      if (!bundled || held || !offline || attempt === 20) throw error;
+      if (held || !offline) throw error;
+      if (systemServices && activate) return reply(run("wayline-ctl", ["open"], { timeoutMs: 30000 }));
+      if (!bundled || attempt === 20) throw error;
       if (attempt === 0) startService();
       // The service needs a moment to listen.
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
   }
+}
+
+export type Autostart = "off" | "services" | "routing" | "partial";
+
+export function autostart(mode?: Exclude<Autostart, "partial">) {
+  return reply<Autostart>(run("wayline-ctl", mode ? ["autostart", mode] : ["autostart"], {}));
 }
 
 /** Installs or updates the driver, for which Windows asks the user. Does nothing if it is up to date. */
@@ -170,6 +179,8 @@ export function updatePackage() {
 
 export function request<T>(op: string, fields: Record<string, unknown> = {}): Promise<T> {
   if (held) return Promise.reject(new RequestError("WayLine is being updated", "offline"));
+  // The Linux helper may need interactive authorization, outside the control timeout.
+  if (op === "start" && systemServices) return reply(run("wayline-ctl", ["start"], {}));
   return reply(run("wayline-ctl", ["request"], { stdin: "pipe", timeoutMs: 23000 }), JSON.stringify({ v: 1, op, ...fields }));
 }
 

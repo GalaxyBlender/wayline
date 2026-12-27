@@ -72,6 +72,15 @@ Lists update on a schedule. If an update fails, WayLine keeps the previous versi
 
 Press the power button. New connections of your applications use your rules from then on.
 
+On Linux, opening WayLine starts the user service if needed. Starting routing also starts the capture service for your account. Your desktop may ask for an administrator password. If you cancel, press the power button again when you're ready.
+
+In **Settings → General**, choose what happens at the next login:
+
+- **Start at login** starts both services in the background. You can still start routing manually.
+- **Start routing at login** also applies the selected profile without opening a window. This is off by default, including for existing installations with both services enabled.
+
+Turning off **Start at login** clears both settings and leaves current connections alone. Opening WayLine or starting routing manually doesn't switch either setting back on.
+
 On Windows and macOS, WayLine first needs your permission. It asks again after an update if this part of WayLine changed.
 
 - **Windows** asks you to let the WayLine helper make changes to the computer.
@@ -144,6 +153,7 @@ Click the WayLine icon to open the panel.
 | `wayline-ctl summary` | Shows the state, the active profile, and traffic totals |
 | `wayline-ctl snapshot` | Also shows connections and the configuration |
 | `wayline-ctl start`, `stop` | Starts or stops routing |
+| `wayline-ctl autostart [off\|services\|routing]` | Shows or changes the login settings on Linux. `partial` means only some of the required services are enabled. |
 | `wayline-ctl pause`, `resume` | Pauses or resumes routing |
 | `wayline-ctl launch <command>` | Starts an application with [DNS on port 53](#dns) |
 | `wayline-ctl update` | [Installs the latest release](#update) |
@@ -190,7 +200,7 @@ Move WayLine from **Applications** to the Trash. macOS asks for permission to re
 If you installed the Omarchy widget, remove it with `omarchy plugin remove dev.wayline.bar`. Close WayLine, then run:
 
 ```sh
-systemctl --user disable --now waylined.service
+systemctl --user disable --now wayline-routing.service waylined.service
 sudo systemctl disable --now "wayline-capture@$(id -u).service"
 sudo pacman -R wayline
 ```

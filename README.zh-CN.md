@@ -40,13 +40,15 @@ WayLine 是一款无需 TUN 的分应用代理客户端。你可以决定哪些�
 
 ### Linux
 
-在下载目录中安装 `.pkg.tar.zst` 软件包，并为你的账户启动 WayLine 服务：
+在下载目录中安装 `.pkg.tar.zst` 软件包：
 
 ```sh
 sudo pacman -U wayline-*-x86_64.pkg.tar.zst
-systemctl --user enable --now waylined.service
-sudo systemctl enable --now "wayline-capture@$(id -u).service"
 ```
+
+打开 WayLine 时会自动启动用户服务。点击电源按钮开启分流时，如果系统提示授权，请允许启动采集服务。
+
+在**设置 → 常规**中打开**开机启动**，登录后两个服务就会在后台启动。如果还希望自动应用规则，请再打开**登录后自动分流**。
 
 ### Windows
 
@@ -108,7 +110,7 @@ cargo build --workspace --release --locked
 sudo pacman -U packaging/arch/wayline-*-x86_64.pkg.tar.zst
 ```
 
-然后按照[安装](#linux)一节启动服务。
+然后按照[安装](#linux)一节打开 WayLine。
 
 ### macOS
 

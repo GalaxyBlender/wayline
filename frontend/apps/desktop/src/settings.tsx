@@ -2,12 +2,12 @@ import { appInfo, Clipboard, Image, signal, Text, View } from "nsh";
 import { Icon } from "nsh-icon";
 import {
   Activity, Check, ChevronRight, CircleArrowUp, Globe, GlobeLock, History as HistoryIcon, Languages,
-  Monitor, Moon, Palette, Server, Sun, Waypoints, Wifi, Wrench,
+  Monitor, Moon, Palette, Power, Server, Sun, Waypoints, Wifi, Wrench,
 } from "nsh-icon-lucide";
 import { Badge, Button, Select, Switch, toast } from "nsh-shadcn";
 import appIcon from "../wayline.png";
 import { captureUnavailable } from "./capture";
-import type { Connection, DnsSettings } from "./client";
+import { autostart, RequestError, systemServices, type Autostart, type Connection, type DnsSettings } from "./client";
 import { size } from "./connections";
 import { ProxyEditor, proxyOption } from "./proxy-editor";
 import { routeName } from "./rules";
@@ -75,6 +75,53 @@ function UpdatesRow(props: { model: Model; updates: Updates; class: string }) {
   </View>;
 }
 
+function LoginSettings(props: { model: Model; class: string }) {
+  const { t } = props.model;
+  const mode = signal<Autostart | null>(null);
+  const pending = signal(false);
+  const enabled = () => mode() === "services" || mode() === "routing";
+  const change = async (next?: Exclude<Autostart, "partial">) => {
+    if (pending()) return;
+    pending.set(true);
+    try {
+      mode.set(await autostart(next));
+    } catch (error) {
+      if (next && !(error instanceof RequestError && error.code === "cancelled")) toast.error(t("autostartFailed"));
+      mode.set(next ? await autostart().catch(() => null) : null);
+    } finally {
+      pending.set(false);
+    }
+  };
+  void change();
+  return <>
+    <View class={props.class}>
+      <Mark icon={Power} tone="teal" />
+      <View class="min-w-0 flex-1 gap-1">
+        <Text class="text-sm font-medium text-foreground">{t("autostart")}</Text>
+        <Text class="text-xs text-muted-foreground">{t(pending() ? "working" : mode() === null ? "autostartFailed"
+          : mode() === "partial" ? "autostartPartial" : "autostartHelp")}</Text>
+      </View>
+      <If when={mode() === null && !pending()} else={
+        <Switch checked={enabled()} accessibilityLabel={t("autostart")} disabled={pending() || props.model.busy()}
+          onCheckedChange={({ checked }) => void change(checked ? "services" : "off")} />
+      }>
+        <Button label={t("buttonRetry")} variant="outline" size="sm" onPress={() => void change()} />
+      </If>
+    </View>
+    <If when={enabled()}>
+      <View class={props.class}>
+        <Mark icon={Waypoints} tone="violet" />
+        <View class="min-w-0 flex-1 gap-1">
+          <Text class="text-sm font-medium text-foreground">{t("routeAtLogin")}</Text>
+          <Text class="text-xs text-muted-foreground">{t("routeAtLoginHelp")}</Text>
+        </View>
+        <Switch checked={mode() === "routing"} accessibilityLabel={t("routeAtLogin")} disabled={pending() || props.model.busy()}
+          onCheckedChange={({ checked }) => void change(checked ? "routing" : "services")} />
+      </View>
+    </If>
+  </>;
+}
+
 export function Settings(props: { model: Model; updates: Updates; omarchy: boolean }) {
   const { model } = props;
   const { t } = model;
@@ -118,6 +165,7 @@ export function Settings(props: { model: Model; updates: Updates; omarchy: boole
               { value: "system", title: t("system") }, { value: "en", title: "English" }, { value: "zh-CN", title: "简体中文" }, { value: "zh-TW", title: "繁體中文" },
             ]} />
         </View>
+        <If when={systemServices}><LoginSettings model={model} class={`${row} border-t border-border`} /></If>
         <View class={`${link} border-t border-border`} role="button" focusable accessibilityLabel={t("domainResolution")} testID="edit-dns"
           disabled={!model.ready() || !config() || summary()?.managed_dns === false}
           onPress={() => model.show((close) => <DnsEditor model={model} values={config()!.profile.dns} close={close} />)}>
