@@ -10,7 +10,11 @@ struct Datagram: Equatable, Sendable {
 
     var encoded: Data {
         let size = UInt16(clamping: payload.count)
-        return address.encoded + [UInt8(size >> 8), UInt8(size & 0xff)] + payload
+        var data = address.encoded
+        data.append(UInt8(size >> 8))
+        data.append(UInt8(size & 0xff))
+        data.append(payload)
+        return data
     }
 
     /// Takes the datagrams that are complete from the front of the stream.
