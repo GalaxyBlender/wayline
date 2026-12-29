@@ -1,11 +1,11 @@
 //! Connections to destinations, directly or through a proxy.
 //!
-//! Every proxied connection of the service goes through the sing-box dialer
-//! held here. It opens no listener and never falls back to a direct
-//! connection.
+//! Each configuration revision binds one dialer per node. Never retry a
+//! failed proxy connection through another core or through direct.
 
-use anyhow::{Context, Result, bail};
-use libbox::{Address, Dialer, DialerConfig};
+use anyhow::{Context, Result};
+pub use libbox::Address;
+use libbox::{Dialer, DialerConfig};
 use serde_json::json;
 use std::{
     collections::HashMap,
@@ -18,9 +18,56 @@ use tokio::{
     net::TcpStream,
     time::timeout,
 };
-use wayline_policy::{Config, Policy, Proxy, ProxyRef};
+use wayline_concord as concord;
+use wayline_policy::{Config, Core, Policy, Proxy, ProxyRef};
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(serde::Serialize, Clone, Copy)]
+pub struct Selection {
+    pub core: Core,
+    pub reason: &'static str,
+}
+
+#[derive(Debug, serde::Serialize)]
+pub struct CoreConflict {
+    tag: String,
+    core: Core,
+    field: &'static str,
+}
+
+#[derive(Debug)]
+pub struct CoreConflicts(pub Vec<CoreConflict>);
+
+impl std::fmt::Display for CoreConflicts {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Incompatible outbound settings")?;
+        for issue in &self.0 {
+            write!(f, "; {}: {:?} ({})", issue.tag, issue.core, issue.field)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for CoreConflicts {}
+
+fn xhttp(proxy: &Proxy) -> bool {
+    proxy
+        .options
+        .as_ref()
+        .and_then(|o| o.get("transport"))
+        .is_some_and(|t| t["type"] == "xhttp")
+}
+
+pub fn selection(proxy: &Proxy, default: Option<Core>) -> Selection {
+    let (core, reason) = match (proxy.core, default) {
+        (Some(core), _) => (core, "node"),
+        (_, Some(core)) => (core, "global"),
+        _ if xhttp(proxy) => (Core::Concord, "xhttp"),
+        _ => (Core::SingBox, "baseline"),
+    };
+    Selection { core, reason }
+}
 
 pub trait Stream: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
@@ -32,8 +79,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Stream for T {}
 /// until they end.
 pub struct Ruleset {
     pub policy: Policy,
+    pub dns_url: String,
     profile: String,
-    proxies: HashMap<String, Arc<Proxy>>,
+    proxies: HashMap<String, Upstream>,
     dialer: Option<(String, Dialer)>,
 }
 
@@ -66,30 +114,99 @@ impl Ruleset {
                     .or_insert_with(|| Arc::new(proxy.clone()));
             }
         }
-        let mut outbounds: Vec<_> = proxies
-            .iter()
-            .filter_map(|(tag, proxy)| {
-                let mut options = proxy.options.clone()?;
-                options.insert("tag".into(), tag.clone().into());
-                Some(options)
-            })
-            .collect();
+        let mut outbounds = Vec::new();
+        let mut concord = HashMap::new();
+        let mut incompatible = Vec::new();
+        for (tag, proxy) in &proxies {
+            let Some(options) = &proxy.options else {
+                continue;
+            };
+            let core = selection(proxy, config.default_core).core;
+            let conflict = |field| CoreConflict {
+                tag: tag.clone(),
+                core,
+                field,
+            };
+            match core {
+                Core::SingBox => {
+                    if xhttp(proxy) {
+                        incompatible.push(conflict("transport.type"));
+                        continue;
+                    }
+                    let mut options = options.clone();
+                    options.insert("tag".into(), tag.clone().into());
+                    outbounds.push(options);
+                }
+                Core::Concord => {
+                    let existing = previous
+                        .and_then(|old| old.proxies.get(tag))
+                        .filter(|p| crate::node::same(p.proxy(), proxy));
+                    let node =
+                        if let Some(Engine::Concord(node)) = existing.and_then(|p| p.engine()) {
+                            node.clone()
+                        } else {
+                            let prepared =
+                                crate::node::concord_options(proxy, tag).and_then(|options| {
+                                    concord::Dialer::open(&options).map_err(|_| "options")
+                                });
+                            match prepared {
+                                Ok(node) => Arc::new(node),
+                                Err(field) => {
+                                    incompatible.push(conflict(field));
+                                    continue;
+                                }
+                            }
+                        };
+                    concord.insert(tag.clone(), node);
+                }
+            }
+        }
+        if !incompatible.is_empty() {
+            incompatible.sort_unstable_by(|a, b| a.tag.cmp(&b.tag));
+            return Err(CoreConflicts(incompatible).into());
+        }
         outbounds.sort_by(|a, b| a["tag"].as_str().cmp(&b["tag"].as_str()));
         let dialer = if outbounds.is_empty() {
             None
         } else {
             let settings = json!({ "outbounds": outbounds }).to_string();
-            Some(match previous.and_then(|ruleset| ruleset.dialer.clone()) {
-                Some(existing) if existing.0 == settings => existing,
+            Some(match previous.and_then(|ruleset| ruleset.dialer.as_ref()) {
+                Some(existing) if existing.0 == settings => (settings, existing.1.clone()),
                 _ => {
                     let dialer = Dialer::open(&DialerConfig::from_json(settings.clone()))
-                        .context("Invalid proxy or credentials")?;
+                        .map_err(|_| anyhow::anyhow!("Invalid proxy or credentials"))?;
                     (settings, dialer)
                 }
             })
         };
+        let proxies = proxies
+            .into_iter()
+            .map(|(tag, proxy)| {
+                let binding = proxy.options.as_ref().map(|_| {
+                    let selected = selection(&proxy, config.default_core);
+                    let engine = match selected.core {
+                        Core::Concord => {
+                            Engine::Concord(concord.remove(&tag).expect("prepared Concord node"))
+                        }
+                        Core::SingBox => Engine::SingBox(
+                            dialer.as_ref().expect("prepared sing-box dialer").1.clone(),
+                        ),
+                    };
+                    (selected, engine)
+                });
+                (
+                    tag.clone(),
+                    Upstream {
+                        proxy,
+                        binding,
+                        tag,
+                    },
+                )
+            })
+            .collect();
         Ok(Self {
             policy,
+            dns_url: active.dns.url.clone(),
             profile: active.id.clone(),
             proxies,
             dialer,
@@ -102,12 +219,7 @@ impl Ruleset {
     }
 
     pub fn upstream(&self, profile: &str, id: &str) -> Option<Upstream> {
-        let tag = tag(profile, id);
-        Some(Upstream {
-            proxy: self.proxies.get(&tag)?.clone(),
-            dialer: self.dialer.as_ref().map(|(_, dialer)| dialer.clone()),
-            tag,
-        })
+        self.proxies.get(&tag(profile, id)).cloned()
     }
 }
 
@@ -121,7 +233,55 @@ fn tag(profile: &str, proxy: &str) -> String {
 pub struct Upstream {
     proxy: Arc<Proxy>,
     tag: String,
-    dialer: Option<Dialer>,
+    // Profile exports omit credentials. Such nodes have no active core.
+    binding: Option<(Selection, Engine)>,
+}
+
+#[derive(Clone)]
+enum Engine {
+    SingBox(Dialer),
+    Concord(Arc<concord::Dialer>),
+}
+
+fn destination(target: &Address) -> concord::Address {
+    match target {
+        Address::Ip(addr) => concord::Address::Socket(*addr),
+        Address::Domain(name, port) => concord::Address::new(name, *port),
+    }
+}
+
+pub enum UdpSession {
+    SingBox(libbox::UdpSession),
+    Concord(concord::Datagrams),
+}
+
+impl UdpSession {
+    pub async fn send(&self, bytes: &[u8]) -> Result<()> {
+        match self {
+            Self::SingBox(s) => {
+                s.send(bytes).await?;
+            }
+            Self::Concord(s) => s.send(bytes).await?,
+        }
+        Ok(())
+    }
+    pub async fn recv_from(&self, buffer: &mut [u8]) -> Result<(usize, Address)> {
+        match self {
+            Self::SingBox(s) => Ok(s.recv_from(buffer).await?),
+            Self::Concord(s) => {
+                let (len, source) = s.recv_from(buffer).await?;
+                Ok((
+                    len,
+                    match source {
+                        concord::Address::Socket(addr) => Address::Ip(addr),
+                        concord::Address::Domain(name, port) => {
+                            Address::domain(name.to_string(), port)
+                        }
+                    },
+                ))
+            }
+        }
+    }
 }
 
 impl Upstream {
@@ -129,27 +289,50 @@ impl Upstream {
         &self.proxy
     }
 
-    fn dialer(&self) -> Result<&Dialer> {
-        if self.proxy.options.is_none() {
-            bail!("Proxy credentials are missing. Edit the proxy to add them");
-        }
-        self.dialer.as_ref().context("Proxy unavailable")
+    pub fn selection(&self) -> Option<Selection> {
+        self.binding.as_ref().map(|(selected, _)| *selected)
+    }
+
+    fn engine(&self) -> Option<&Engine> {
+        self.binding.as_ref().map(|(_, engine)| engine)
+    }
+
+    fn dialer(&self) -> Result<&Engine> {
+        self.engine()
+            .context("Proxy credentials are missing. Edit the proxy to add them")
     }
 
     async fn connect(&self, target: &Address) -> Result<Box<dyn Stream>> {
-        let stream = self
-            .dialer()?
-            .connect_tcp(&self.tag, target, Some(CONNECT_TIMEOUT))
-            .await
-            .context("Proxy connection failed")?;
-        Ok(Box::new(stream))
+        match self.dialer()? {
+            Engine::Concord(node) => {
+                let stream = timeout(CONNECT_TIMEOUT, node.connect(&destination(target)))
+                    .await?
+                    .map_err(|_| anyhow::anyhow!("Proxy connection failed"))?;
+                Ok(Box::new(stream))
+            }
+            Engine::SingBox(dialer) => {
+                let stream = dialer
+                    .connect_tcp(&self.tag, target, Some(CONNECT_TIMEOUT))
+                    .await
+                    .map_err(|_| anyhow::anyhow!("Proxy connection failed"))?;
+                Ok(Box::new(stream))
+            }
+        }
     }
 
-    pub async fn open_udp(&self, target: &Address) -> Result<libbox::UdpSession> {
-        self.dialer()?
-            .open_udp(&self.tag, target, Some(CONNECT_TIMEOUT))
-            .await
-            .context("Proxy connection failed")
+    pub async fn open_udp(&self, target: &Address) -> Result<UdpSession> {
+        match self.dialer()? {
+            Engine::Concord(node) => Ok(UdpSession::Concord(
+                timeout(CONNECT_TIMEOUT, node.associate(destination(target)))
+                    .await?
+                    .map_err(|_| anyhow::anyhow!("Proxy connection failed"))?,
+            )),
+            Engine::SingBox(dialer) => dialer
+                .open_udp(&self.tag, target, Some(CONNECT_TIMEOUT))
+                .await
+                .map(UdpSession::SingBox)
+                .map_err(|_| anyhow::anyhow!("Proxy connection failed")),
+        }
     }
 }
 

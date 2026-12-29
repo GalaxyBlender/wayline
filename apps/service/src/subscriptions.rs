@@ -1,6 +1,6 @@
 //! Profiles whose proxies come from a subscription link.
 
-use crate::outbound::same;
+use crate::node::same;
 use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -36,6 +36,7 @@ fn match_ids(known: &[&Proxy], incoming: &mut [Proxy]) {
             }) {
                 claimed.insert(&old.id);
                 proxy.id.clone_from(&old.id);
+                proxy.core = old.core;
             }
         }
     }
@@ -297,6 +298,7 @@ mod tests {
         let mut next = subscribed("socks5://one:1080#One\nsocks5h://two:1080#Two");
         let profile = &mut next.profiles[1];
         profile.default_action = "sub-1".into();
+        profile.proxies[1].core = Some(wayline_policy::Core::Concord);
         let mut local = parse_one("socks5://local:1080").unwrap();
         local.id = "local".into();
         profile.proxies.push(local);
@@ -323,6 +325,10 @@ mod tests {
         assert_eq!(download_proxy.proxy, "local");
         assert_eq!(next.profiles[1].proxies[2].id, "sub-2");
         assert_eq!(next.profiles[1].proxies[2].name, "Renamed");
+        assert_eq!(
+            next.profiles[1].proxies[2].core,
+            Some(wayline_policy::Core::Concord)
+        );
         next.validate().unwrap();
     }
 

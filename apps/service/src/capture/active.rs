@@ -1,27 +1,31 @@
 //! A connection while it is being relayed.
 
-use super::traffic::{Connection, Traffic};
-use std::{net::SocketAddr, sync::Arc, sync::atomic::Ordering::Relaxed};
+use super::{
+    routing::Captured,
+    traffic::{Connection, Traffic},
+};
+use crate::upstream::Selection;
+use std::{sync::Arc, sync::atomic::Ordering::Relaxed};
 use wayline_policy::{Decision, Protocol, Route};
 
 impl Traffic {
     pub(super) fn begin(
         &self,
-        process: String,
-        executable: Option<String>,
-        pid: u32,
-        target: SocketAddr,
+        captured: &Captured,
         decision: Decision,
+        selection: Option<Selection>,
         protocol: Protocol,
     ) -> Active<'_> {
+        let identity = captured.identity.as_ref();
         let flow = Active {
             traffic: self,
             entry: Connection {
+                selection,
                 id: self.next.fetch_add(1, Relaxed) + 1,
-                process,
-                executable,
-                pid,
-                target,
+                process: identity.map_or("", |id| id.application()).to_owned(),
+                executable: identity.and_then(|id| id.executable.clone()),
+                pid: captured.pid,
+                target: captured.target,
                 protocol,
                 decision,
                 status: "connecting",

@@ -4,7 +4,7 @@ For the processes, modules, and design decisions, see [Architecture](architectur
 
 ## Build
 
-To install the tools and build WayLine, follow [Build from source](../README.md#build-from-source). Cargo downloads [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox) and builds sing-box from it with Go.
+To install the tools and build WayLine, follow [Build from source](../README.md#build-from-source). Cargo downloads [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox) and builds sing-box from it with Go. Keep the Concord dependencies in `libs/concord/Cargo.toml` and the patches in the root `Cargo.toml` on the same revision.
 
 On Linux, always install the helper and the eBPF programs from the same build.
 
@@ -15,9 +15,35 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 (cd frontend/apps/desktop && nsh check)
+(cd frontend/apps/mobile && nsh check && nsh test)
 ```
 
 If you change capture, routing, or DNS, also run the traffic check.
+
+### Isolated Linux TUN
+
+Linux defaults to native eBPF. `waylined --tun-netns-pid PID` instead takes a resident process in a separate network namespace. The service needs permission to enter that namespace and configure a TUN there, access to `/dev/net/tun`, and `ip` on `PATH`. Keep the resident alive. Only application traffic in that namespace enters the device. The service rejects its own network namespace and a target with any interface besides `lo`. Set up the applications' resolver separately; a loopback stub from the service namespace is unreachable there.
+
+The test below checks for separate user, mount and network namespaces and an empty loopback-only network before creating a second, application-only network. It exercises both outbound cores against a local SOCKS peer. It never changes host routes, DNS or system proxies. Run the parent test directly, without setting `WAYLINE_PARENT_NAMESPACES`:
+
+```sh
+cargo test --locked -p wayline-service --lib isolated_tun -- --ignored --nocapture
+```
+
+The test swaps both cores during a live TCP connection, rebinds a UDP port, sends a late response on the previous association, checks an IPv6 DNS reply and verifies device removal. For a separate measurement of Linux ownership lookups, `cargo test --locked -p wayline-service --lib owner_burst -- --ignored --nocapture` uses eight local sockets and 32 queries. It does not create a TUN device or measure proxy throughput.
+
+For a paired SOCKS5 comparison on Linux, use Python 3.12+, `unshare` with `--map-current-user --keep-caps`, `ip` and `/dev/net/tun`. Run as your regular user. The [comparison](../tests/tun_compare.py) creates private user, mount and network namespaces, checks the interfaces and creates a second network for the application. It fails if the requested core, target address, payload or device cleanup is wrong. Each line of stdout records one trial; isolation diagnostics go to stderr.
+
+```sh
+cargo build --release --locked -p wayline-service
+python tests/tun_compare.py --rounds 10 --mib 512 > .local/tun-socks.jsonl
+```
+
+Read the [measurement limits](core-selection.md#performance-evidence) before using these figures to select a core.
+
+### Mobile hosts
+
+`cargo test -p wayline-mobile` exercises the Rust entry point, private control channel, Android owner protocol and a simulated IP packet on Linux. The [mobile workflow](../.github/workflows/mobile.yml) defines Android debug APK and unsigned iOS device builds. See [host integration](../apps/mobile/README.md) for prerequisites and verification limits.
 
 ### Traffic check
 
@@ -31,7 +57,7 @@ sudo unshare -nm sh -c 'ip link set lo up && exec python "$@"' wayline \
   "$(id -u)" "$(id -g)"
 ```
 
-SOCKS5 and HTTP CONNECT are always covered. To cover the other protocols, build the test servers in a checkout of WayLine libbox and add the path of the program as the last argument:
+SOCKS5 and HTTP CONNECT are always covered. With `wlbox-testpeer`, the test also runs nine imported links on sing-box, then pins Shadowsocks, VLESS over gRPC, Trojan and TUIC to Concord in the same profile. It checks the core recorded for TCP and UDP after each change. Build the test servers in the WayLine libbox checkout pinned by `Cargo.lock` and add the path of the program as the last argument:
 
 ```sh
 cd native && go build -tags "$(cat BUILD_TAGS)" -ldflags "$(cat LDFLAGS)" -o /tmp/wlbox-testpeer ./tests/testpeer/cmd
@@ -125,6 +151,7 @@ Set the version in all of these files:
 - `Cargo.toml`
 - `libs/platform/linux/abi/Cargo.toml` and `libs/platform/linux/ebpf/Cargo.toml`
 - `frontend/apps/desktop/nsh.json` and `frontend/apps/desktop/ext/wayline-native/Cargo.toml`
+- `frontend/apps/mobile/nsh.json`, `apps/mobile/android/build.gradle.kts` (`versionName`) and `apps/mobile/ios/project.yml` (`MARKETING_VERSION`). Increase Android `versionCode` and iOS `CURRENT_PROJECT_VERSION` for each distributed build.
 - `integrations/omarchy/dev.wayline.bar/manifest.json`
 - `packaging/arch/PKGBUILD`
 

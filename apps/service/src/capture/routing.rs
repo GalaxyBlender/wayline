@@ -125,7 +125,7 @@ impl Session {
         let mut resolved = false;
         let mut address = target;
         loop {
-            let (decision, proxy, send_name) = {
+            let (decision, proxy, send_name, needs_identity) = {
                 let ruleset = current(&self.ruleset);
                 let (decision, proxy) = select_route(&ruleset, &facts)?;
                 let send_name = proxy
@@ -135,9 +135,14 @@ impl Session {
                     && hostname
                         .as_ref()
                         .is_some_and(|name| dns::allows_delegation(ruleset.policy.dns(), name));
-                (decision, proxy, send_name)
+                let needs_identity = ruleset.policy.requires_identity(&facts, &decision);
+                (decision, proxy, send_name, needs_identity)
             };
-            let target_result = if synthetic && hostname.is_none() {
+            let target_result = if needs_identity {
+                Err(anyhow!(
+                    "Application identity unavailable for a matching rule"
+                ))
+            } else if synthetic && hostname.is_none() {
                 Err(anyhow!("Expired or unknown DNS alias"))
             } else if send_name && decision.needs_address {
                 Err(anyhow!(
@@ -165,11 +170,9 @@ impl Session {
                 Ok((address, None))
             };
             let flow = self.traffic.begin(
-                process.to_owned(),
-                executable.map(str::to_owned),
-                captured.pid,
-                target,
+                captured,
                 decision,
+                proxy.as_ref().and_then(Upstream::selection),
                 protocol,
             );
             return Ok(Routed {

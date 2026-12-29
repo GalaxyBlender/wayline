@@ -623,8 +623,10 @@ with socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5) as sock:
     sock.shutdown(socket.SHUT_WR)
     assert sock.makefile("rb").read().endswith(payload)
 """
-        for node in nodes:
+
+        def check_node(node, core):
             name, node_id = node["name"], node["id"]
+            revision = self.ctl("summary")["revision"]
             assert node["udp"], node
             assert self.ctl("test", id=node_id, target=f"127.0.0.1:{self.target4}"), (
                 name
@@ -643,9 +645,19 @@ with socket.create_connection(("127.0.0.1", int(sys.argv[1])), 5) as sock:
                 row
                 for row in self.ctl("snapshot")["connections"]
                 if row["decision"]["route"].get("id") == node_id
+                and row["decision"]["revision"] >= revision
             ]
             assert {row["protocol"] for row in used} == {"tcp", "udp"}, used
+            assert all(row["selection"]["core"] == core for row in used), used
             assert all(row["status"] != "failed" for row in used), used
+
+        for node in nodes:
+            check_node(node, "sing_box")
+        # Keep the other nodes on sing-box while replaying compatible links.
+        for node in nodes:
+            if node["name"] in ("shadowsocks", "vless-grpc", "trojan", "tuic"):
+                self.apply("proxy_core", id=node["id"], core="concord")
+                check_node(node, "concord")
         terminate(peer)
         for node in nodes:
             self.rule(node["id"])

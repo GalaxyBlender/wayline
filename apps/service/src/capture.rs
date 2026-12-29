@@ -11,6 +11,7 @@ mod process;
 mod routing;
 mod tcp;
 mod traffic;
+pub mod tunnel;
 mod udp;
 
 #[cfg(target_os = "linux")]
@@ -29,13 +30,13 @@ use windows as platform;
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use platform::Backend;
 pub use traffic::Traffic;
 
 use crate::upstream::SharedRuleset;
 use active::Active;
 use anyhow::{Context, Result};
-use platform::Engine;
 use process::{Identity, Process};
 use routing::Session;
 use std::{
@@ -48,10 +49,75 @@ use std::{
 const MAX_FLOWS: usize = 256;
 
 pub struct Capture {
-    backend: Backend,
+    source: Source,
+    pub(crate) app_rules: bool,
     running: Option<Running>,
     /// Remembers across sessions which temporary addresses have been used.
     aliases: PathBuf,
+}
+
+enum Source {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Native(Backend),
+    Tunnel(tunnel::Start),
+}
+
+enum Engine {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    Native(platform::Engine),
+    Tunnel(tunnel::Worker),
+}
+
+impl Engine {
+    async fn configure(&self, enabled: bool, bypass: bool) -> Result<()> {
+        match self {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Self::Native(engine) => engine.configure(enabled, bypass).await,
+            Self::Tunnel(_) => {
+                anyhow::ensure!(enabled, "Stop the host VPN to pause packet capture");
+                Ok(())
+            }
+        }
+    }
+
+    fn is_finished(&self) -> bool {
+        match self {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Self::Native(engine) => engine.is_finished(),
+            Self::Tunnel(worker) => worker.task.is_finished(),
+        }
+    }
+
+    fn native_dns(&self) -> bool {
+        match self {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Self::Native(engine) => engine.native_dns(),
+            Self::Tunnel(_) => false,
+        }
+    }
+
+    async fn stop(self) {
+        match self {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Self::Native(engine) => engine.stop().await,
+            Self::Tunnel(worker) => {
+                worker.task.abort();
+                let _ = worker.task.await;
+            }
+        }
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if let Some(Running {
+            engine: Engine::Tunnel(worker),
+            ..
+        }) = &self.running
+        {
+            worker.task.abort();
+        }
+    }
 }
 
 struct Running {
@@ -74,9 +140,11 @@ pub struct CaptureInfo {
 
 impl Capture {
     /// Keeps its own state in the directory `runtime`.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn new(backend: Backend, runtime: PathBuf) -> Self {
         Self {
-            backend,
+            source: Source::Native(backend),
+            app_rules: true,
             running: None,
             aliases: runtime.join("dns-alias-next"),
         }
@@ -85,12 +153,22 @@ impl Capture {
     pub fn info(&self) -> CaptureInfo {
         let running = self.running.as_ref();
         let engine = running.map_or("stopped", Running::status);
+        let (helper_present, helper_bundled, backend, managed_dns) = match &self.source {
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Source::Native(native) => (
+                native.present(),
+                native.bundled(),
+                Backend::NAME,
+                Backend::MANAGED_DNS,
+            ),
+            Source::Tunnel(_) => (true, false, "tun", true),
+        };
         CaptureInfo {
             engine,
-            helper_present: self.backend.present(),
-            helper_bundled: self.backend.bundled(),
-            backend: Backend::NAME,
-            managed_dns: Backend::MANAGED_DNS,
+            helper_present,
+            helper_bundled,
+            backend,
+            managed_dns,
             native_dns: engine == "running"
                 && running.is_some_and(|running| running.engine.native_dns()),
         }
@@ -113,7 +191,15 @@ impl Capture {
         self.running = None;
         let session = Arc::new(Session::new(ruleset, traffic, self.aliases.clone()));
         let running = Running {
-            engine: Engine::start(&self.backend, session.clone()).await?,
+            engine: match &self.source {
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                Source::Native(backend) => {
+                    Engine::Native(platform::Engine::start(backend, session.clone()).await?)
+                }
+                Source::Tunnel(start) => {
+                    Engine::Tunnel(tunnel::Worker::start(start(session.clone())?).await?)
+                }
+            },
             session,
         };
         running.pause(false, bypass_loopback).await?;
@@ -148,12 +234,15 @@ impl Capture {
 
 impl Running {
     async fn pause(&self, paused: bool, bypass_loopback: bool) -> Result<()> {
+        let previous = self.session.enabled.load(Relaxed);
         // Requests can arrive as soon as the engine captures the first socket.
         if !paused {
             self.session.enabled.store(true, Relaxed);
         }
         let result = self.engine.configure(!paused, bypass_loopback).await;
-        if result.is_err() || paused {
+        if result.is_err() {
+            self.session.enabled.store(previous, Relaxed);
+        } else if paused {
             self.session.enabled.store(false, Relaxed);
         }
         result

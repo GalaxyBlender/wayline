@@ -1,0 +1,23 @@
+[package]
+name = "wayline-concord"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+async-trait = "0.1"
+tokio-util = { version = "0.7", features = ["rt"] }
+concord-common = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105", features = ["io"] }
+concord-config = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+concord-proxy = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+concord-net = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+concord-tls = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+concord-tun = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+concord-platform = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+
+[lints]
+workspace = true

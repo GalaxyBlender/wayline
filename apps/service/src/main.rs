@@ -1,20 +1,9 @@
-mod capture;
-mod control;
-mod downloads;
-mod https;
-mod outbound;
-mod probe;
-mod server;
-mod store;
-mod subscriptions;
-mod updates;
-mod upstream;
-
 use anyhow::Result;
 use clap::Parser;
 use std::{env, io, path::PathBuf, sync::Arc, thread};
 use tokio::sync::{Mutex, Semaphore, oneshot};
 use wayline_service::local::{self, Instance, Listener};
+use wayline_service::{Backend, Capture, Server, refresh_due, serve};
 
 #[derive(Parser)]
 #[command(about = "WayLine user service")]
@@ -26,6 +15,10 @@ struct Args {
     #[cfg(target_os = "linux")]
     #[arg(long)]
     helper: Option<PathBuf>,
+    /// Route an isolated, loopback-only network namespace identified by a resident PID.
+    #[cfg(target_os = "linux")]
+    #[arg(long, conflicts_with = "helper")]
+    tun_netns_pid: Option<u32>,
     /// The Mach service of the network extension
     #[cfg(target_os = "macos")]
     #[arg(long)]
@@ -53,19 +46,22 @@ async fn main() -> Result<()> {
         Some(config) => config,
         None => local::config_path(instance)?,
     };
+    let runtime = local::runtime(instance)?;
     #[cfg(target_os = "linux")]
-    let backend = capture::Backend::new(args.helper, args.instance.is_some());
+    let capture = match args.tun_netns_pid {
+        Some(pid) => Capture::linux_namespace(runtime, pid)?,
+        None => Capture::new(Backend::new(args.helper, args.instance.is_some()), runtime),
+    };
     #[cfg(target_os = "macos")]
-    let backend = capture::Backend::new(args.extension)?;
+    let capture = Capture::new(Backend::new(args.extension)?, runtime);
     #[cfg(windows)]
-    let backend = capture::Backend::new();
-    let capture = capture::Capture::new(backend, local::runtime(instance)?);
-    let mut server = server::Server::new(config, capture)?;
+    let capture = Capture::new(Backend::default(), runtime);
+    let mut server = Server::new(config, capture)?;
     if args.start {
         server.start().await?;
     }
     let server = Arc::new(Mutex::new(server));
-    let refresh = tokio::spawn(updates::refresh_due(server.clone()));
+    let refresh = tokio::spawn(refresh_due(server.clone()));
     let shutdown = async {
         tokio::select! {
             result = local::shutdown() => result,
@@ -87,7 +83,7 @@ async fn main() -> Result<()> {
             let server = server.clone();
             tokio::spawn(async move {
                 let _permit = permit;
-                if let Err(error) = control::serve(stream, server).await {
+                if let Err(error) = serve(stream, server).await {
                     tracing::debug!(%error, "Control request dropped");
                 }
             });

@@ -1,4 +1,10 @@
 /.local/
+/apps/mobile/*/generated/
+/apps/mobile/android/.gradle/
+/apps/mobile/android/.kotlin/
+/apps/mobile/android/build/
+/apps/mobile/android/local.properties
+/apps/mobile/ios/WayLine.xcodeproj/
 /frontend/apps/desktop/bin/
 /packaging/arch/*.pkg.tar.*
 /packaging/arch/pkg/

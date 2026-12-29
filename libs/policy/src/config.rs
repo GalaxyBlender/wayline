@@ -4,9 +4,19 @@ use crate::{Code, Error, Policy, lists};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-/// A sing-box outbound. The policy only reads what it can carry.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Core {
+    SingBox,
+    Concord,
+}
+
+/// A proxy. The policy only reads what it can carry.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Proxy {
+    /// User override, never supplied by a subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub core: Option<Core>,
     pub id: String,
     pub name: String,
     /// The sing-box outbound type, such as "socks" or "vless".
@@ -135,6 +145,9 @@ fn bypass_loopback_by_default() -> bool {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
+    /// None selects a compatible implementation per node.
+    #[serde(default)]
+    pub default_core: Option<Core>,
     pub revision: u64,
     pub active: String,
     pub profiles: Vec<Profile>,
@@ -148,6 +161,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            default_core: None,
             revision: 0,
             active: "main".into(),
             profiles: vec![Profile {
@@ -234,7 +248,7 @@ impl Config {
                 return Err(Error::new(Code::MalformedLink, "Invalid update settings"));
             }
             if let Some(reference) = &remote.settings.download_proxy
-                && self.proxy(reference).is_none()
+                && self.proxy(reference).is_none_or(|p| p.options.is_none())
             {
                 return Err(Error::new(
                     Code::DownloadProxyUnavailable,

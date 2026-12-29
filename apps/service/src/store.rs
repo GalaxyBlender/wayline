@@ -1,3 +1,4 @@
+use crate::local::write_private_file;
 use crate::{
     downloads::{Downloads, Target},
     outbound, subscriptions,
@@ -7,13 +8,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{fs, path::PathBuf};
 use wayline_policy::{
-    Code, Config, DnsSettings, Error, Profile, Proxy, Remote, Rule, Source, UpdateSettings,
+    Code, Config, Core, DnsSettings, Error, Profile, Proxy, Remote, Rule, Source, UpdateSettings,
 };
-use wayline_service::local::write_private_file;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    DefaultCore {
+        core: Option<Core>,
+    },
+    ProxyCore {
+        id: String,
+        core: Option<Core>,
+    },
     Proxy {
         id: String,
         name: String,
@@ -72,12 +79,28 @@ pub enum Change {
     },
     Dns {
         settings: DnsSettings,
+        #[serde(default)]
+        keep_url: bool,
     },
 }
 
 pub struct Store {
     pub config: Config,
     file: PathBuf,
+}
+
+// Custom paths and queries can contain access tokens. Only a plain
+// resolver endpoint may be sent to clients or included in an export.
+fn private_endpoint(url: &str) -> bool {
+    !url.is_empty()
+        && !url::Url::parse(url).is_ok_and(|u| {
+            u.scheme() == "https"
+                && u.username().is_empty()
+                && u.password().is_none()
+                && u.path() == "/dns-query"
+                && u.query().is_none()
+                && u.fragment().is_none()
+        })
 }
 
 const FORMAT_VERSION: u16 = 3;
@@ -137,6 +160,16 @@ impl Store {
             .cloned()
             .context("Unknown profile")?;
         profile.subscription = None;
+        if private_endpoint(&profile.dns.url) {
+            ensure!(
+                matches!(profile.dns.mode, wayline_policy::DnsMode::System),
+                Error::new(
+                    Code::InvalidDns,
+                    "Choose a public DNS endpoint before exporting this profile"
+                )
+            );
+            profile.dns.url.clear();
+        }
         for proxy in &mut profile.proxies {
             proxy.options = None;
         }
@@ -176,6 +209,7 @@ impl Store {
         for proxy in &mut profile.proxies {
             if let Some(options) = &proxy.options {
                 *proxy = Proxy {
+                    core: proxy.core,
                     id: std::mem::take(&mut proxy.id),
                     name: std::mem::take(&mut proxy.name),
                     remote_dns: proxy.remote_dns,
@@ -205,6 +239,15 @@ impl Store {
     pub fn changed(&self, change: Change) -> Result<Config> {
         let mut next = self.config.clone();
         match change {
+            Change::DefaultCore { core } => next.default_core = core,
+            Change::ProxyCore { id, core } => {
+                let proxy = active(&mut next)?
+                    .proxies
+                    .iter_mut()
+                    .find(|p| p.id == id)
+                    .context("Unknown proxy")?;
+                proxy.core = core;
+            }
             Change::Proxy {
                 id,
                 name,
@@ -224,6 +267,11 @@ impl Store {
                     options = outbound::restore(options, source, &keep)?;
                 }
                 let proxy = Proxy {
+                    core: profile
+                        .proxies
+                        .iter()
+                        .find(|p| p.id == id)
+                        .and_then(|p| p.core),
                     id,
                     name,
                     remote_dns,
@@ -317,7 +365,20 @@ impl Store {
                 next.theme = theme;
             }
             Change::BypassLoopback { enabled } => next.bypass_loopback = enabled,
-            Change::Dns { settings } => active(&mut next)?.dns = settings,
+            Change::Dns {
+                mut settings,
+                keep_url,
+            } => {
+                let dns = &mut active(&mut next)?.dns;
+                if keep_url {
+                    ensure!(
+                        settings.url.is_empty() && private_endpoint(&dns.url),
+                        "No withheld DNS URL"
+                    );
+                    settings.url.clone_from(&dns.url);
+                }
+                *dns = settings;
+            }
         }
         Ok(next)
     }
@@ -382,6 +443,8 @@ impl Store {
             })
         };
         let proxies = profile.proxies.iter().map(|proxy| json!({
+            "core": proxy.core,
+            "selection": proxy.options.as_ref().map(|_| crate::upstream::selection(proxy, config.default_core)),
             "id": proxy.id, "name": proxy.name, "protocol": proxy.protocol,
             "host": proxy.host, "port": proxy.port,
             "udp": proxy.udp, "remote_dns": proxy.remote_dns, "traits": outbound::traits(proxy),
@@ -410,12 +473,18 @@ impl Store {
                 })
             })
             .collect::<Vec<_>>();
+        let mut dns = json!(profile.dns);
+        if private_endpoint(&profile.dns.url) {
+            dns["url"] = "".into();
+            dns["url_withheld"] = true.into();
+        }
         Ok(json!({
             "revision": config.revision,
             "profile": { "id": profile.id, "name": profile.name, "proxies": proxies,
-                "rules": profile.rules, "default_action": profile.default_action, "dns": profile.dns },
+                "rules": profile.rules, "default_action": profile.default_action, "dns": dns },
             "profiles": profiles, "sources": sources, "language": config.language, "theme": config.theme,
             "bypass_loopback": config.bypass_loopback,
+            "default_core": config.default_core,
         }))
     }
 }

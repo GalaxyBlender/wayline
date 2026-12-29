@@ -234,6 +234,20 @@ impl Resolver {
             .to_ascii()
             .trim_end_matches('.')
             .to_ascii_lowercase();
+        if identity.is_none() {
+            let rules = current(ruleset);
+            if !matches!(rules.policy.dns().mode, DnsMode::ProxyQuery)
+                && allows_delegation(rules.policy.dns(), &hostname)
+                && rules.policy.unknown_owner_needs_remote_dns(&hostname)
+            {
+                return Ok(Message::error_msg(
+                    query.metadata.id,
+                    OpCode::Query,
+                    ResponseCode::ServFail,
+                )
+                .to_vec()?);
+            }
+        }
         if question.query_class() == DNSClass::IN
             && let Some(identity) = identity
             && wants_alias(ruleset, identity, &hostname)
@@ -586,7 +600,11 @@ async fn lookup(
         } else {
             DnsMode::System
         };
-        (mode, settings.url.clone(), ruleset.proxy(&settings.proxy))
+        (
+            mode,
+            ruleset.dns_url.clone(),
+            ruleset.proxy(&settings.proxy),
+        )
     };
     if !matches!(mode, DnsMode::ProxyQuery) {
         let response = system(resolver, protocol, bytes, query).await;

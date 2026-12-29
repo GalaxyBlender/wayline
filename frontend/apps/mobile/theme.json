@@ -1,0 +1,14 @@
+{
+  "cssVars": {
+    "light": {
+      "background": "#f8f9fb", "foreground": "#191f2b", "card": "#ffffff",
+      "primary": "#086a70", "primary-foreground": "#ffffff", "accent": "#d9f2ef",
+      "muted-foreground": "#606b7d", "border": "#d7dce5", "destructive": "#b63448"
+    },
+    "dark": {
+      "background": "#101216", "foreground": "#f0f3f7", "card": "#171a20",
+      "primary": "#66dbce", "primary-foreground": "#062f2e", "accent": "#183635",
+      "muted-foreground": "#9ba5b5", "border": "#363c46", "destructive": "#fc8494"
+    }
+  }
+}

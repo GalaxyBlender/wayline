@@ -13,6 +13,7 @@ use wayline_policy::{Decision, Protocol, Route};
 
 #[derive(Clone, Serialize)]
 pub struct Connection {
+    pub(super) selection: Option<crate::upstream::Selection>,
     pub(super) id: u64,
     pub(super) process: String,
     pub(super) executable: Option<String>,

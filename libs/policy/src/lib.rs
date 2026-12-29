@@ -12,8 +12,8 @@ mod matcher;
 
 pub use application::application;
 pub use config::{
-    Config, DnsMode, DnsSettings, Profile, ProfileSubscription, Protocol, Proxy, ProxyRef, Remote,
-    Rule, Source, UpdateSettings,
+    Config, Core, DnsMode, DnsSettings, Profile, ProfileSubscription, Protocol, Proxy, ProxyRef,
+    Remote, Rule, Source, UpdateSettings,
 };
 pub use error::{Code, Error};
 pub use matcher::{Decision, DnsEvidence, Flow, Policy, Route};

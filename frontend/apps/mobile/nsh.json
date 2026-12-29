@@ -1,0 +1,8 @@
+{
+  "name": "WayLine",
+  "id": "dev.wayline.app",
+  "version": "0.9.2",
+  "nsh": ">=0.11.1",
+  "theme": "theme.json",
+  "capabilities": { "host": ["wayline.vpn"] }
+}

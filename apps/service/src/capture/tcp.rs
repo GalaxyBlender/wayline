@@ -179,7 +179,13 @@ async fn copy(
             None => reader.read(&mut buffer).await?,
         };
         if len == 0 {
-            return writer.shutdown().await;
+            // A gRPC peer can finish its response and reset the request
+            // with NO_ERROR (RFC 9113 §8.1). Only the final write shutdown
+            // is redundant. The other half still has to read a clean EOF.
+            return match writer.shutdown().await {
+                Err(error) if unfinished.is_none() && request_ended(&error) => Ok(()),
+                result => result,
+            };
         }
         let mut remaining = &buffer[..len];
         while !remaining.is_empty() {
@@ -194,4 +200,11 @@ async fn copy(
             remaining = &remaining[written..];
         }
     }
+}
+
+fn request_ended(error: &std::io::Error) -> bool {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<h2::Error>())
+        .is_some_and(|e| e.is_remote() && e.is_reset() && e.reason() == Some(h2::Reason::NO_ERROR))
 }

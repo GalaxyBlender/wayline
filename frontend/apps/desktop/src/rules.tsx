@@ -6,6 +6,7 @@ import {
   GitBranch, Globe, GripVertical, LayoutGrid, ListChecks, ListFilter, Network, Server, TextSearch, Waypoints,
 } from "nsh-icon-lucide";
 import type { Config, Decision, Failure, RoutingPreview, Rule, UpdateSettings } from "./client";
+import { describeSelection } from "./client";
 import { dailyUpdates, DownloadFields, RemoteState, sameSettings } from "./downloads";
 import { validPort } from "./protocols";
 import { ProxyEditor, proxyOption } from "./proxy-editor";
@@ -350,12 +351,13 @@ function TesterFields(props: { model: Model; input?: () => Record<string, unknow
       }))} />
     <If when={result()}><View class="items-start gap-2 rounded-xl bg-muted p-3.5">
       <If when={result()!.bypassed_loopback}
-        else={<>
+        else={<If when={!result()!.requires_identity} else={<Text class="text-sm text-destructive">{t("previewNeedsApp")}</Text>}>
           <Badge label={routeName(model, result()!.route)} variant="secondary" />
+          <If when={result()?.selection}><Badge label={describeSelection(result()!.selection!, t)} variant="outline" /></If>
           <Text class="text-sm text-foreground">{`${t("previewMatched")} · ${result()!.rule_name ?? t("otherConnections")}`}</Text>
           <If when={props.ruleId && result()!.rule_id !== props.ruleId}><Text class="text-sm text-muted-foreground">{t("ruleDoesNotMatch")}</Text></If>
           <If when={result()!.requires_ip}><Text class="text-sm text-muted-foreground">{t("previewNeedsIp")}</Text></If>
-        </>}>
+        </If>}>
         <Text class="text-sm text-foreground">{t("previewLoopbackBypassed")}</Text>
       </If>
     </View></If>

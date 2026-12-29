@@ -5,7 +5,7 @@ import { Button, DropdownMenu, DropdownMenuItem, DropdownMenuTrigger, toast, Toa
 import { Icon } from "nsh-icon";
 import { Activity, GitBranch, Pause, Play, Power, Server, Settings as SettingsIcon } from "nsh-icon-lucide";
 import { captureUnavailable, prepareCapture } from "./src/capture";
-import { request, RequestError, snapshot, type Config, type Failure, type Snapshot } from "./src/client";
+import { describeConflicts, request, RequestError, snapshot, type Config, type Failure, type Snapshot } from "./src/client";
 import { Connections, sampleRates } from "./src/connections";
 import { translate, type Key } from "./src/locale";
 import { applyAppearance, endAppearance } from "./src/appearance";
@@ -34,6 +34,7 @@ function WayLine() {
   const config = signal<Config | null>(null);
   const rates = signal<ReturnType<typeof sampleRates>>({});
   const error = signal<Failure | null>(null);
+  const conflictDetails = signal("");
   const online = signal(false);
   const busy = signal(false);
   const ready = () => online() && !busy();
@@ -109,6 +110,8 @@ function WayLine() {
       }
       return result;
     } catch (failure) {
+      conflictDetails.set(failure instanceof RequestError && failure.conflicts
+        ? describeConflicts(failure.conflicts, config()) : "");
       error.set(failure instanceof RequestError ? failure.failure : "actionFailed");
       return null;
     } finally {
@@ -122,6 +125,8 @@ function WayLine() {
   }
 
   const model: Model = { t, config, current, online, busy, ready, error, run, apply,
+    errorText: () => error() === "unsupportedProxy" && conflictDetails()
+      ? `${t("coreConflict")}\n${conflictDetails()}` : error() ? t(error()!) : "",
     show: (render) => { error.set(null); editor.set({ render }); },
   };
   const choose = (next: Page) => {
@@ -143,8 +148,10 @@ function WayLine() {
     while (busy()) await new Promise((done) => setTimeout(done, 50));
     if (alive && attempt === starts) await run("start");
   };
+  const tunnel = () => current()?.summary.capture_backend === "tun";
   const primary = () => {
     const phase = engine();
+    if (phase === "running" && tunnel()) { error.set(null); confirmStop.set(true); return; }
     void (phase === "running" ? run("pause") : phase === "paused" ? run("resume") : start());
   };
   const updates = createUpdates();
@@ -178,7 +185,7 @@ function WayLine() {
       </View>;
     }}</Each>
   </View>;
-  const powerLabel = () => t(engine() === "running" ? "pauseRouting" : engine() === "paused" ? "resumeRouting" : "startRouting");
+  const powerLabel = () => t(engine() === "running" ? (tunnel() ? "stopRouting" : "pauseRouting") : engine() === "paused" ? "resumeRouting" : "startRouting");
   const hub = () => wide() && windowSize().height >= 540 && online() && !unsupported();
   const routingControls = () => <View class="flex-row items-center gap-2">
     <View class={`h-2 w-2 rounded-full ${engine() === "running" ? "bg-success" : engine() === "paused" ? "bg-warning" : "bg-muted-foreground"}`} />
@@ -190,10 +197,10 @@ function WayLine() {
     <If when={online() && !unsupported()}>
       <If when={!hub()}>
         <Button size="icon-sm" variant={engine() === "running" ? "outline" : "default"} disabled={!ready()}
-          leading={<Icon icon={engine() === "running" ? Pause : Play} size={15} />}
+          leading={<Icon icon={engine() === "running" ? (tunnel() ? Power : Pause) : Play} size={15} />}
           accessibilityLabel={powerLabel()} tooltip={<Hint text={powerLabel()} />} onPress={primary} />
       </If>
-      <If when={engine() === "running" || engine() === "paused"}>
+      <If when={!tunnel() && (engine() === "running" || engine() === "paused")}>
         <DropdownMenu align="end" trigger={<DropdownMenuTrigger icon="ellipsis" size="icon-sm"
           accessibilityLabel={t("routingOptions")} variant="ghost" />}>
           <DropdownMenuItem label={t("stopRouting")} icon="x" variant="destructive" disabled={!ready()}
@@ -222,7 +229,7 @@ function WayLine() {
                   <View role="button" focusable accessibilityLabel={powerLabel()} tooltip={<Hint text={powerLabel()} />} disabled={!ready()}
                     class="h-[50px] w-[50px] items-center justify-center rounded-full bg-primary text-primary-foreground hover:opacity-85 focus-visible:opacity-80 disabled:opacity-50"
                     onPress={primary}>
-                    <Icon icon={engine() === "running" ? Pause : engine() === "paused" ? Play : Power} size={23} strokeWidth={2} />
+                    <Icon icon={engine() === "running" && !tunnel() ? Pause : engine() === "paused" ? Play : Power} size={23} strokeWidth={2} />
                   </View>
                 </View>
               </NetworkArt>
@@ -246,7 +253,9 @@ function WayLine() {
         <View class="border-b border-border bg-muted px-4 py-2"><Text class="text-sm text-foreground">{t("extensionApproval")}</Text></View>
       </If>
       <If when={error() && !editor() && !confirmStop()}>
-        <View class="border-b border-border bg-muted px-4 py-2"><Text class="text-sm text-destructive">{t(error()!)}</Text></View>
+        <View class="border-b border-border bg-muted px-4 py-2">
+          <Text class="text-sm text-destructive">{model.errorText()}</Text>
+        </View>
       </If>
       <If when={page() === "connections"}><Connections model={model} rates={rates} go={choose} start={primary} /></If>
       <If when={page() === "rules"}><Rules model={model} /></If>

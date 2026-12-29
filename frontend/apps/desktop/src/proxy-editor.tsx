@@ -233,7 +233,7 @@ export function ProxyEditor(props: {
       <If when={protocol().transport}>
         <Section title={t("transport")}>
           <Picker label={t("transport")} value={transportOf(options())} set={chooseTransport} testID="proxy-transport"
-            options={transports} />
+            options={transports.filter((item) => item.value !== "xhttp" || protocol().id === "vless")} />
           {group(() => transportFields)}
         </Section>
       </If>

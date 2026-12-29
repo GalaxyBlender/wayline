@@ -4,7 +4,7 @@ import { ArrowDownNarrowWide, Gauge, Globe, Rocket, Search, Server, ShieldCheck,
 import {
   Badge, Button, DropdownMenuItem, DropdownMenuSeparator, Spinner,
 } from "nsh-shadcn";
-import { request, type Proxy } from "./client";
+import { coreName, describeSelection, request, type Proxy } from "./client";
 import { protocolName, protocols, transports } from "./protocols";
 import { editProxy, ProxyEditor } from "./proxy-editor";
 import {
@@ -21,7 +21,8 @@ const parallelTests = 4;
 function details(proxy: Proxy) {
   const transport = transports.find((item) => item.value === proxy.traits.transport)?.title;
   const quic = protocols.find((item) => item.id === proxy.protocol)?.quic;
-  return [transport, quic ? undefined : proxy.traits.security?.toUpperCase(), proxy.udp ? undefined : "TCP"].filter(Boolean).join(" · ");
+  return [transport, quic ? undefined : proxy.traits.security?.toUpperCase(), proxy.udp ? undefined : "TCP",
+    proxy.selection && coreName(proxy.selection.core)].filter(Boolean).join(" · ");
 }
 
 function ProxyMark(props: { proxy: Proxy }) {
@@ -37,7 +38,7 @@ export function Proxies(props: { model: Model }) {
   const filter = signal("");
   const sorted = signal(false);
   const list = () => model.config()?.profile.proxies ?? [];
-  const key = (proxy: Proxy) => `${model.config()?.profile.id}/${proxy.id}/${proxy.protocol}/${proxy.host}:${proxy.port}`;
+  const key = (proxy: Proxy) => `${model.config()?.profile.id}/${proxy.id}/${proxy.selection?.core}/${proxy.protocol}/${proxy.host}:${proxy.port}`;
   const result = (proxy: Proxy): Result | undefined => results()[key(proxy)];
   const record = (name: string, value?: Result) => results.update(({ [name]: _, ...rest }) => value === undefined ? rest : { ...rest, [name]: value });
   const latency = (proxy: Proxy) => { const value = result(proxy); return typeof value === "number" ? value : Infinity; };
@@ -127,6 +128,8 @@ export function Proxies(props: { model: Model }) {
             </If>
           </View>
           <RowMenu model={model}>
+            <DropdownMenuItem label={t("outboundCore")} disabled={!model.ready() || proxy().incomplete}
+              onSelect={() => model.show((close) => <CoreEditor model={model} proxy={proxy()} close={close} />)} />
             <If when={!proxy().subscribed}>
               <DropdownMenuItem label={t("edit")} icon="square-pen" disabled={!model.ready()} onSelect={() => edit(proxy())} />
             </If>
@@ -145,6 +148,25 @@ export function Proxies(props: { model: Model }) {
       }}</Each>
     </Surface></If>
   </Page>;
+}
+
+function CoreEditor(props: { model: Model; proxy: Proxy; close: () => void }) {
+  const t = props.model.t;
+  const description = () => {
+    const selected = props.proxy.selection;
+    if (!selected) return t("proxyIncomplete");
+    return describeSelection(selected, t);
+  };
+  return <Editor model={props.model} icon={Server} title={`${t("outboundCore")} · ${props.proxy.name}`} close={props.close} footer={
+    <Text class="text-sm text-muted-foreground">{description()}</Text>
+  }>
+    <Each of={[null, "sing_box", "concord"] as const}>{(core) =>
+      <Button label={core() ? coreName(core()!) : t("inheritCore")} variant={props.proxy.core === core() ? "default" : "outline"}
+        disabled={!props.model.ready()} onPress={async () => {
+          if (await props.model.apply({ type: "proxy_core", id: props.proxy.id, core: core() })) props.close();
+        }} />
+    }</Each>
+  </Editor>;
 }
 
 function ProxyTest(props: { model: Model; close: () => void; proxy: Proxy; test: (proxy: Proxy, target?: string) => Promise<boolean> }) {

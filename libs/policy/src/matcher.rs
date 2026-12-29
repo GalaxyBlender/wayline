@@ -1,4 +1,4 @@
-use crate::{Code, DnsSettings, Error, Profile, Protocol, Proxy, Source, application::normalize};
+use crate::{Code, DnsSettings, Error, Profile, Protocol, Source, application::normalize};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{HashMap, HashSet},
@@ -27,7 +27,7 @@ pub struct Flow<'a> {
     pub protocol: Protocol,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, PartialEq, Eq)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Route {
     Direct,
@@ -55,7 +55,7 @@ pub struct Policy {
     rules: Vec<Rule>,
     default: Route,
     sets: HashMap<String, TargetSet>,
-    proxies: HashMap<String, Proxy>,
+    remote_dns: HashSet<String>,
     dns: DnsSettings,
 }
 
@@ -101,10 +101,11 @@ impl Policy {
             .filter(|source| references.contains(source.id.as_str()))
             .map(|source| Ok((source.id.clone(), TargetSet::compile(source)?)))
             .collect::<Result<HashMap<_, _>, _>>()?;
-        let proxies = profile
+        let remote_dns = profile
             .proxies
             .iter()
-            .map(|proxy| (proxy.id.clone(), proxy.clone()))
+            .filter(|proxy| proxy.remote_dns)
+            .map(|proxy| proxy.id.clone())
             .collect();
         let route = |action: &str| match action {
             "direct" => Ok(Route::Direct),
@@ -184,13 +185,12 @@ impl Policy {
             rules,
             default: route(&profile.default_action)?,
             sets,
-            proxies,
-            dns: profile.dns.clone(),
+            remote_dns,
+            dns: DnsSettings {
+                url: String::new(),
+                ..profile.dns.clone()
+            },
         })
-    }
-
-    pub fn proxy(&self, id: &str) -> Option<&Proxy> {
-        self.proxies.get(id)
     }
 
     pub fn dns(&self) -> &DnsSettings {
@@ -201,7 +201,13 @@ impl Policy {
         let Route::Proxy { id, .. } = route else {
             return false;
         };
-        self.proxies[id].remote_dns
+        self.remote_dns.contains(id)
+    }
+
+    /// Without an owner, a system lookup could disclose a name that an
+    /// application was required to resolve at its proxy.
+    pub fn unknown_owner_needs_remote_dns(&self, host: &str) -> bool {
+        self.needs_hostname("", None, host)
     }
 
     /// A lookup has no destination port or transport yet. Check whether a named
@@ -212,7 +218,12 @@ impl Policy {
         [Protocol::Tcp, Protocol::Udp].into_iter().any(|protocol| {
             let mut remaining = vec![(1, u16::MAX)];
             for rule in &self.rules {
-                if !rule.matches_app(&process, &executable, protocol)
+                // An uncertain app match can require a remote lookup, but
+                // cannot shadow later rules for all possible owners.
+                let possible = self.delegates_dns(&rule.route)
+                    && (rule.protocol == Protocol::Both || rule.protocol == protocol)
+                    && rule.missing_identity(&process, &executable);
+                if !(possible || rule.matches_app(&process, &executable, protocol))
                     || !rule
                         .targets
                         .iter()
@@ -302,9 +313,41 @@ impl Policy {
             needs_address,
         }
     }
+
+    /// A missing socket owner must not let traffic skip a more restrictive
+    /// rule. Stop at the first certain match, respecting profile order.
+    pub fn requires_identity(&self, flow: &Flow<'_>, decision: &Decision) -> bool {
+        if !flow.process.is_empty() && flow.executable.is_some() {
+            return false;
+        }
+        let host = decision.hostname.as_deref();
+        self.rules
+            .iter()
+            .take_while(|r| Some(&r.id) != decision.rule_id.as_ref())
+            .any(|rule| {
+                rule.route != decision.route
+                    && (rule.protocol == Protocol::Both || rule.protocol == flow.protocol)
+                    && rule.missing_identity(flow.process, flow.executable.unwrap_or_default())
+                    && rule.ports.iter().any(|range| range.contains(&flow.port))
+                    && rule
+                        .targets
+                        .iter()
+                        .any(|target| self.matches_target(target, host, flow.address))
+            })
+    }
 }
 
 impl Rule {
+    fn missing_identity(&self, process: &str, executable: &str) -> bool {
+        self.processes.iter().any(|pattern| {
+            if pattern.contains('/') {
+                executable.is_empty()
+            } else {
+                process.is_empty()
+            }
+        })
+    }
+
     fn matches_app(&self, process: &str, executable: &str, protocol: Protocol) -> bool {
         if self.protocol != Protocol::Both && self.protocol != protocol {
             return false;

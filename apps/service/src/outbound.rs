@@ -1,7 +1,13 @@
 //! Proxies as sing-box outbound objects: read from links, files and clients,
 //! and the parts of them a client may see while editing.
 
+use crate::node::{concord_options, same};
+
 use anyhow::{Result, bail, ensure};
+use base64::{
+    Engine as _,
+    engine::general_purpose::{STANDARD_NO_PAD, URL_SAFE_NO_PAD},
+};
 use libbox::{Import, ImportedProxy, SkipReason, parse_proxies};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -45,6 +51,31 @@ pub fn parse(input: &str) -> Result<(Vec<Proxy>, Skipped)> {
             Some(proxy) => proxies.push(proxy),
         }
     }
+    // libbox has already checked the subscription's size, format and encoding.
+    // Recover only links it identified as unsupported XHTTP.
+    let mut remaining = import
+        .skipped
+        .iter()
+        .filter(|s| s.reason == SkipReason::Unsupported && s.detail == "XHTTP transport")
+        .count();
+    if remaining > 0
+        && let Some(links) = share_links(input)
+    {
+        for line in links.lines().map(str::trim) {
+            if remaining == 0 {
+                break;
+            }
+            if let Some(Ok(proxy)) = xhttp_link(line) {
+                remaining -= 1;
+                skipped.unsupported -= 1;
+                if proxies.iter().any(|known| same(known, &proxy)) {
+                    skipped.duplicate += 1;
+                } else {
+                    proxies.push(proxy);
+                }
+            }
+        }
+    }
     ensure!(
         !proxies.is_empty(),
         Error::new(
@@ -59,8 +90,35 @@ pub fn parse(input: &str) -> Result<(Vec<Proxy>, Skipped)> {
     Ok((proxies, skipped))
 }
 
+fn share_links(input: &str) -> Option<String> {
+    let text = input.trim_start_matches('\u{feff}').trim();
+    let decoded;
+    let links = if text.contains("://") {
+        text
+    } else {
+        let compact = text.split_whitespace().collect::<String>();
+        let encoded = compact.trim_end_matches('=');
+        let bytes = STANDARD_NO_PAD
+            .decode(encoded)
+            .or_else(|_| URL_SAFE_NO_PAD.decode(encoded))
+            .ok()?;
+        decoded = String::from_utf8(bytes).ok()?;
+        decoded.trim_start_matches('\u{feff}').trim()
+    };
+    // A malformed sibling line or a comment does not invalidate a link.
+    // Recovery still requires an XHTTP rejection from the primary importer.
+    Some(links.to_owned())
+}
+
 /// Reads text that describes exactly one proxy.
 pub fn parse_one(input: &str) -> Result<Proxy> {
+    if let Some(result) = xhttp_link(input.trim()) {
+        return result;
+    }
+    parse_standard(input)
+}
+
+fn parse_standard(input: &str) -> Result<Proxy> {
     let invalid = || Error::new(Code::InvalidProxy, "Invalid proxy address");
     let Import {
         proxies, skipped, ..
@@ -85,7 +143,75 @@ pub fn parse_one(input: &str) -> Result<Proxy> {
 /// Validates an outbound object from outside the service and reads the
 /// address and capabilities from it.
 pub fn from_options(options: &Map<String, Value>) -> Result<Proxy> {
-    parse_one(&serde_json::to_string(options)?)
+    if options
+        .get("transport")
+        .is_some_and(|t| t["type"] == "xhttp")
+    {
+        let mut base = options.clone();
+        let transport = base.remove("transport").unwrap();
+        return with_xhttp(parse_standard(&serde_json::to_string(&base)?)?, transport);
+    }
+    parse_standard(&serde_json::to_string(options)?)
+}
+
+fn with_xhttp(mut proxy: Proxy, transport: Value) -> Result<Proxy> {
+    proxy
+        .options
+        .as_mut()
+        .unwrap()
+        .insert("transport".into(), transport);
+    concord_options(&proxy, "validate").map_err(|field| {
+        Error::new(
+            Code::UnsupportedProxy,
+            format!("Unsupported XHTTP field: {field}"),
+        )
+    })?;
+    Ok(proxy)
+}
+
+fn xhttp_link(input: &str) -> Option<Result<Proxy>> {
+    if !input
+        .get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("vless://"))
+        || input.contains(['\n', '\r'])
+    {
+        return None;
+    }
+    let mut link = url::Url::parse(input).ok()?;
+    if !link
+        .query_pairs()
+        .any(|(k, v)| k == "type" && matches!(v.as_ref(), "xhttp" | "splithttp"))
+    {
+        return None;
+    }
+    let mut transport = json!({"type":"xhttp"});
+    let mut base = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (key, value) in link.query_pairs() {
+        if !seen.insert(key.to_string()) {
+            return Some(Err(Error::new(
+                Code::InvalidProxy,
+                "Duplicate XHTTP parameter",
+            )
+            .into()));
+        }
+        match key.as_ref() {
+            "type" => {}
+            "path" | "host" | "mode" => transport[key.as_ref()] = value.into_owned().into(),
+            "security" | "sni" | "alpn" | "encryption" | "allowInsecure" => {
+                base.push((key.into_owned(), value.into_owned()))
+            }
+            _ => {
+                return Some(Err(Error::new(
+                    Code::UnsupportedProxy,
+                    "Unsupported XHTTP parameter",
+                )
+                .into()));
+            }
+        }
+    }
+    link.query_pairs_mut().clear().extend_pairs(base);
+    Some(parse_standard(link.as_str()).and_then(|proxy| with_xhttp(proxy, transport)))
 }
 
 fn convert(imported: ImportedProxy) -> Option<Proxy> {
@@ -101,6 +227,7 @@ fn convert(imported: ImportedProxy) -> Option<Proxy> {
         return None;
     }
     Some(Proxy {
+        core: None,
         id: String::new(),
         name: truncate(&imported.name),
         host: imported.server.trim_end_matches('.').to_ascii_lowercase(),
@@ -118,11 +245,6 @@ fn truncate(name: &str) -> String {
         end -= 1;
     }
     name[..end].trim().to_owned()
-}
-
-/// Whether two proxies connect in the same way.
-pub fn same(a: &Proxy, b: &Proxy) -> bool {
-    a.options == b.options && a.remote_dns == b.remote_dns
 }
 
 /// The transport and encryption of a proxy, and the protocol version of those
@@ -171,6 +293,7 @@ const VISIBLE: &[&str] = &[
     "/zero_rtt_handshake",
     "/host_key",
     "/transport/type",
+    "/transport/mode",
     "/transport/path",
     "/transport/host",
     "/transport/headers/Host",
@@ -258,6 +381,61 @@ mod tests {
     const UUID: &str = "5f6b6b0e-3a0e-4f0c-9c57-0d1f0d7a1b2c";
 
     #[test]
+    fn encoded_subscriptions_keep_xhttp_and_count_rejections_once() {
+        let link = format!("vless://{UUID}@h:443?type=xhttp&path=%2Fproxy&mode=packet-up#X");
+        let body = format!("socks5://localhost:1080\n// Group\n{link}\n{link}\nssr://old");
+        for content in [
+            body.clone(),
+            base64::engine::general_purpose::STANDARD.encode(&body),
+            URL_SAFE_NO_PAD.encode(&body),
+        ] {
+            let (nodes, skipped) = parse(&content).unwrap();
+            assert_eq!(nodes.len(), 2);
+            assert_eq!((skipped.unsupported, skipped.duplicate), (1, 1));
+            assert_eq!(
+                nodes[1].options.as_ref().unwrap()["transport"]["path"],
+                "/proxy"
+            );
+        }
+    }
+
+    #[test]
+    fn concord_preserves_single_protocol_alpn_from_links() {
+        for (link, protocol) in [
+            (format!("tuic://{UUID}:pw@h:443?sni=localhost"), "h3"),
+            (
+                format!("vless://{UUID}@h:443?security=tls&type=xhttp&alpn=h2"),
+                "h2",
+            ),
+        ] {
+            let node = parse_one(&link).unwrap();
+            assert_eq!(
+                concord_options(&node, "test").unwrap()["alpn"],
+                json!([protocol])
+            );
+        }
+    }
+
+    #[test]
+    fn concord_rejects_lossy_conversions() {
+        for (link, field) in [
+            ("http://user:@h:8080".to_owned(), "authentication"),
+            (
+                format!("vless://{UUID}@h:443?packetEncoding=none"),
+                "packet_encoding",
+            ),
+        ] {
+            let node = parse_one(&link).unwrap();
+            assert_eq!(concord_options(&node, "test").unwrap_err(), field);
+        }
+        let link = format!("VLESS://{UUID}@h:443?security=tls&type=xhttp&alpn=h3,http/1.1");
+        assert_eq!(
+            parse_one(&link).err().unwrap().to_string(),
+            "Unsupported XHTTP field: tls.alpn"
+        );
+    }
+
+    #[test]
     fn every_link_becomes_an_outbound() {
         let input = format!(
             "# Fixture\nsocks5://user:p%40ss@[::1]:1080#Local\nsocks5h://user:p%40ss@[::1]:1080#Remote\n\
@@ -266,8 +444,9 @@ mod tests {
             "%E9%A6%99".repeat(30)
         );
         let (proxies, skipped) = parse(&input).unwrap();
-        assert_eq!((skipped.unsupported, skipped.malformed), (2, 1));
-        assert_eq!(proxies.len(), 6);
+        assert_eq!((skipped.unsupported, skipped.malformed), (1, 1));
+        assert_eq!(proxies.len(), 7);
+        assert_eq!(traits(&proxies[6])["transport"], "xhttp");
         assert_eq!(proxies[0].protocol, "socks");
         assert_eq!(proxies[0].options.as_ref().unwrap()["password"], "p@ss");
         assert_eq!(proxies[0].host, "::1");
@@ -285,7 +464,7 @@ mod tests {
         assert_eq!(traits(&proxies[5])["security"], "tls");
 
         let mut config = Config::default();
-        assert_eq!(import(&mut config.profiles[0], proxies.clone()), 6);
+        assert_eq!(import(&mut config.profiles[0], proxies.clone()), 7);
         assert_eq!(import(&mut config.profiles[0], proxies), 0);
         config.validate().unwrap();
     }
@@ -294,13 +473,10 @@ mod tests {
     fn single_addresses_report_what_is_unsupported() {
         assert!(parse_one("socks5://one:1\nsocks5://two:1").is_err());
         assert!(parse_one("https://example.test/feed").is_err());
-        let error = parse_one(&format!("vless://{UUID}@h:1?type=xhttp"))
+        let error = parse_one(&format!("vless://{UUID}@h:1?type=xhttp&extra=unknown"))
             .err()
             .unwrap();
-        assert_eq!(
-            error.to_string(),
-            "Unsupported proxy option: XHTTP transport"
-        );
+        assert_eq!(error.to_string(), "Unsupported XHTTP parameter");
     }
 
     #[test]

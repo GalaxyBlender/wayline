@@ -6,7 +6,7 @@ arch=('x86_64')
 url='https://github.com/GalaxyBlender/wayline'
 license=('GPL-3.0-or-later' 'MIT')
 depends=('curl' 'gtk4' 'libbpf' 'polkit' 'systemd')
-makedepends=('clang' 'go')
+makedepends=('clang' 'cmake' 'go')
 optdepends=('bubblewrap: launch glibc applications with scoped DNS' 'webkitgtk-6.0: NSH builds linked with WebKitGTK')
 options=('!strip' '!debug')
 
@@ -32,13 +32,16 @@ package() {
   cp -a "$project/integrations/omarchy/dev.wayline.bar" "$pkgdir/usr/share/wayline/omarchy/"
   install -Dm644 "$project/LICENSE" "$pkgdir/usr/share/licenses/wayline/LICENSE"
   install -Dm644 "$project/LICENSE.sing-box" "$pkgdir/usr/share/licenses/wayline/LICENSE.sing-box"
+  install -Dm644 "$project/LICENSE.concord-notices" "$pkgdir/usr/share/licenses/wayline/LICENSE.concord-notices"
   install -Dm644 "$project/frontend/apps/desktop/LICENSE.nsh" "$pkgdir/usr/share/licenses/wayline/LICENSE.nsh"
   install -Dm644 "$project/frontend/apps/desktop/LICENSE.nsh-omarchy" "$pkgdir/usr/share/licenses/wayline/LICENSE.nsh-omarchy"
   install -Dm644 "$project/frontend/apps/desktop/LICENSE.nsh-shadcn" "$pkgdir/usr/share/licenses/wayline/LICENSE.nsh-shadcn"
   install -Dm644 "$project/libs/platform/linux/LICENSE" "$pkgdir/usr/share/licenses/wayline/LICENSE.ebpf"
   install -Dm644 -t "$pkgdir/usr/share/doc/wayline" "$project/README.md" "$project/README.zh-CN.md"
   install -Dm644 -t "$pkgdir/usr/share/doc/wayline/docs" "$project"/docs/*.md
+  install -Dm644 -t "$pkgdir/usr/share/doc/wayline/docs" "$project/docs/tun-socks-linux.jsonl"
   install -Dm644 -t "$pkgdir/usr/share/doc/wayline/docs/images" "$project"/docs/images/*.png
   ln -s ../../licenses/wayline/LICENSE "$pkgdir/usr/share/doc/wayline/LICENSE"
   ln -s ../../licenses/wayline/LICENSE.sing-box "$pkgdir/usr/share/doc/wayline/LICENSE.sing-box"
+  ln -s ../../licenses/wayline/LICENSE.concord-notices "$pkgdir/usr/share/doc/wayline/LICENSE.concord-notices"
 }

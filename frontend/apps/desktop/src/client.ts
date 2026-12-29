@@ -3,79 +3,13 @@ import process, { type ChildProcess, type SpawnOptions } from "process";
 import type { Obstacle } from "wayline-native";
 import type { Key } from "./locale";
 
-export type Named = { id: string; name: string };
-export type ProxyRef = { profile: string; proxy: string };
-/** Something that depends on a proxy. */
-export type Usage = { kind: "rule" | "list" | "subscription"; name: string } | { kind: "default_route" | "dns" };
-export type Proxy = Named & {
-  /** The sing-box outbound type. */
-  protocol: string; host: string; port: number;
-  udp: boolean; remote_dns: boolean;
-  traits: { version: string | null; transport: string | null; security: "tls" | "reality" | null };
-  /** The credentials were left out by an export. */
-  incomplete: boolean;
-  subscribed: boolean; usage: Usage[];
-};
-/** Content that is downloaded from a link, which clients don't see. */
-export type Remote = UpdateSettings & { updated: number; failed: boolean };
-export type UpdateSettings = { refresh_minutes: number; download_proxy: ProxyRef | null };
-/** What an address describes, with its credentials. */
-export type ParsedProxy = { name: string; remote_dns: boolean; options: Record<string, unknown> };
-/** A saved proxy to edit. `withheld` names the options that are set but not shown, such as credentials. */
-export type ProxyDetails = { options: Record<string, unknown>; withheld: string[] };
-export type Imported = Config & {
-  imported: { added: number; skipped: { unsupported: number; malformed: number; duplicate: number } };
-};
-export type ProfileCard = Named & { subscription: Remote | null };
-export type ProfileUpdate = {
-  revision: number; ticket: number;
-  conflicts: (Named & { usage: Usage[]; allow_route: boolean; choices: (Named & { host: string; port: number })[] })[];
-};
-export type Rule = Named & { enabled: boolean; process: string; target: string; ports: string; protocol: string; action: string };
-export type Route = { action: "direct" | "block" } | { action: "proxy"; id: string; name: string };
-export type Decision = {
-  profile_id: string; revision: number; rule_id: string | null; rule_name: string | null;
-  route: Route; dns: "unknown" | "provided" | "system" | "proxy_query" | "remote" | "ambiguous";
-  hostname: string | null; requires_ip?: boolean;
-};
-export type RoutingPreview = Decision & { bypassed_loopback?: boolean };
-export type Connection = {
-  id: number; process: string; executable: string | null; pid: number; target: string;
-  decision: Decision; status: "connecting" | "open" | "closed" | "blocked" | "failed" | "cancelled";
-  protocol: "tcp" | "udp"; sent: number; received: number; error: string | null;
-};
-export type Report = { accepted: number; exceptions: number; skipped: number; unsupported_exceptions: number; unresolved_exceptions: number };
-export type Source = Named & { format: string; report: Report; remote: Remote | null };
-export type Summary = {
-  engine: "running" | "paused" | "stopped" | "disconnected";
-  capture_backend?: "linux" | "windows" | "macos";
-  managed_dns?: boolean;
-  helper_present: boolean; helper_bundled?: boolean; pid: number; session?: string; revision: number; profiles: Named[]; profile: Named;
-  traffic: { active_connections: number; active_proxied: number; proxy_bytes: number; uncorrelated: number };
-};
-export type Config = {
-  revision: number; profiles: ProfileCard[];
-  profile: Named & { proxies: Proxy[]; rules: Rule[]; default_action: string; dns: DnsSettings };
-  sources: Source[]; language: string; theme: string; bypass_loopback: boolean;
-};
-export type DnsSettings = { mode: string; proxy: string; url: string; include: string[]; exclude: string[] };
-export type Snapshot = { summary: Summary; config: Config; connections: Connection[] };
+import { failureKey, type CoreConflict, type Snapshot } from "../../shared/model";
+export * from "../../shared/model";
 
-type Reply<T> = { v: number; ok: true; data: T } | { v: number; ok: false; error: string; code: string };
+type Reply<T> = { v: number; ok: true; data: T } | { v: number; ok: false; error: string; code: string; conflicts?: CoreConflict[] };
 
 /** What went wrong. The keys of the service's codes, which name a message each. */
-export type Failure = (typeof failures)[keyof typeof failures] | (typeof obstacles)[Obstacle];
-const failures = {
-  action_failed: "actionFailed", capture_failed: "captureFailed", cancelled: "captureDenied",
-  capture_missing: platform.os === "linux" ? "helperMissing" : "captureFailed", capture_outdated: "captureOutdated",
-  conflict: "conflict", content_too_large: "contentTooLarge",
-  download_failed: "downloadFailed", download_proxy_unavailable: "downloadProxyUnavailable", export_failed: "exportFailed",
-  invalid_dns: "invalidDns", invalid_name: "invalidName", invalid_ports: "invalidPorts", invalid_proxy: "invalidProxy",
-  invalid_target: "invalidTarget", list_invalid: "listInvalid", list_pending: "listPending", malformed_link: "malformedLink",
-  profile_full: "profileFull", proxy_in_use: "proxyInUse", proxy_tcp_only: "proxyTcpOnly",
-  subscription_preview_expired: "subscriptionPreviewExpired", unsupported_content: "unsupportedContent",
-  unsupported_proxy: "unsupportedProxy", offline: "offline",
-} as const satisfies Record<string, Key>;
+export type Failure = ReturnType<typeof failureKey> | "helperMissing" | (typeof obstacles)[Obstacle];
 
 /** What stands in the way of the part of the app that captures connections. */
 export const obstacles = {
@@ -84,9 +18,9 @@ export const obstacles = {
 
 export class RequestError extends Error {
   readonly failure: Failure;
-  constructor(message: string, readonly code: string) {
+  constructor(message: string, readonly code: string, readonly conflicts?: CoreConflict[]) {
     super(message);
-    this.failure = failures[code as keyof typeof failures] ?? "actionFailed";
+    this.failure = code === "capture_missing" && platform.os === "linux" ? "helperMissing" : failureKey(code);
   }
 }
 
@@ -136,7 +70,7 @@ function decode<T>(stdout: string, stderr: string): T {
   if (!stdout) throw new RequestError(stderr.trim() || "WayLine service unavailable", "offline");
   const reply: Reply<T> = JSON.parse(stdout);
   if (reply.v !== 1) throw new Error("Unsupported WayLine control protocol");
-  if (!reply.ok) throw new RequestError(reply.error, reply.code);
+  if (!reply.ok) throw new RequestError(reply.error, reply.code, reply.conflicts);
   return reply.data;
 }
 

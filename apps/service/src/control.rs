@@ -1,6 +1,7 @@
 //! The control protocol: requests from the desktop app, the bar widget and
 //! `wayline-ctl`, and the replies to them.
 
+use crate::{VERSION, local::write_private_file};
 use crate::{
     capture::bypasses_loopback,
     downloads::Target,
@@ -22,7 +23,6 @@ use tokio::{
 use wayline_policy::{
     Code, DnsEvidence, Error, Flow, Policy, Protocol, ProxyRef, Remote, Rule, application,
 };
-use wayline_service::{VERSION, local::write_private_file};
 
 #[derive(Deserialize)]
 struct Envelope {
@@ -134,25 +134,83 @@ pub async fn serve(
     let mut stream = BufReader::new(stream);
     let result = async {
         let envelope: Envelope =
-            timeout(Duration::from_secs(3), wayline_service::read(&mut stream)).await??;
-        ensure!(
-            envelope.v == VERSION,
-            "Unsupported control protocol version"
-        );
-        handle(&server, envelope.request).await
+            timeout(Duration::from_secs(3), crate::read(&mut stream)).await??;
+        dispatch(&server, envelope).await
     }
     .await;
-    let reply = match result {
-        Ok(data) => json!({ "v": VERSION, "ok": true, "data": data }),
-        Err(error) => json!({
-            "v": VERSION, "ok": false, "error": format!("{error:#}"), "code": error_code(&error),
-        }),
-    };
+    let reply = reply(result);
     timeout(
         Duration::from_secs(3),
-        wayline_service::write(stream.get_mut(), &reply),
+        crate::write(stream.get_mut(), &reply),
     )
     .await??;
+    Ok(())
+}
+
+async fn dispatch(server: &SharedServer, envelope: Envelope) -> Result<Value> {
+    ensure!(
+        envelope.v == VERSION,
+        "Unsupported control protocol version"
+    );
+    handle(server, envelope.request).await
+}
+
+fn reply(result: Result<Value>) -> Value {
+    match result {
+        Ok(data) => json!({ "v": VERSION, "ok": true, "data": data }),
+        Err(error) => {
+            if let Some(conflicts) = error.downcast_ref::<crate::upstream::CoreConflicts>() {
+                return json!({
+                    "v": VERSION, "ok": false, "error": error.to_string(),
+                    "code": Code::UnsupportedProxy, "conflicts": conflicts.0,
+                });
+            }
+            json!({
+                "v": VERSION, "ok": false, "error": format!("{error:#}"), "code": error_code(&error),
+            })
+        }
+    }
+}
+
+/// A private, persistent stream owned by the VPN host. The host controls
+/// device lifetime by closing the stream; the UI can reconnect to the host.
+pub async fn serve_host(
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    server: SharedServer,
+) -> Result<()> {
+    let mut exit = server.lock().await.tunnel_exit()?;
+    tokio::select! {
+        _ = exit.changed() => Err(anyhow::anyhow!("VPN device stopped")),
+        result = host_requests(stream, server) => result,
+    }
+}
+
+async fn host_requests(
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    server: SharedServer,
+) -> Result<()> {
+    use tokio::io::AsyncBufReadExt;
+    let mut stream = BufReader::new(stream);
+    while !stream.fill_buf().await?.is_empty() {
+        let bytes = crate::read_frame(&mut stream).await?;
+        let Ok(envelope) = serde_json::from_slice::<Envelope>(&bytes) else {
+            // A complete frame can be rejected without losing stream alignment.
+            let error = reply(Err(anyhow::anyhow!("Invalid control message")));
+            crate::write(stream.get_mut(), &error).await?;
+            continue;
+        };
+        let result = match envelope.request {
+            Request::Start
+            | Request::Stop
+            | Request::Pause
+            | Request::Resume
+            | Request::ExportProfileFile { .. } => {
+                Err(anyhow::anyhow!("Operation managed by the VPN host"))
+            }
+            _ => dispatch(&server, envelope).await,
+        };
+        crate::write(stream.get_mut(), &reply(result)).await?;
+    }
     Ok(())
 }
 
@@ -345,14 +403,7 @@ async fn handle(shared: &SharedServer, request: Request) -> Result<Value> {
                 .with_rule(rule, before.as_deref(), at_end, list)?;
             config.validate()?;
             let policy = Policy::compile(config.current()?, &config.sources, config.revision)?;
-            explain(
-                &policy,
-                config.bypass_loopback,
-                &process,
-                &host,
-                port,
-                protocol,
-            )
+            explain(&policy, &config, &process, &host, port, protocol)
         }
         Request::Explain {
             process,
@@ -363,7 +414,7 @@ async fn handle(shared: &SharedServer, request: Request) -> Result<Value> {
             let server = shared.lock().await;
             explain(
                 &current(&server.ruleset).policy,
-                server.store.config.bypass_loopback,
+                &server.store.config,
                 &process,
                 &host,
                 port,
@@ -383,7 +434,7 @@ async fn handle(shared: &SharedServer, request: Request) -> Result<Value> {
 
 fn explain(
     policy: &Policy,
-    bypass_loopback: bool,
+    config: &wayline_policy::Config,
     process: &str,
     host: &str,
     port: u16,
@@ -395,7 +446,7 @@ fn explain(
     );
     let address = host.parse::<IpAddr>().ok().map(|ip| ip.to_canonical());
     let (name, executable) = application(process);
-    let decision = policy.decide(&Flow {
+    let facts = Flow {
         process: name,
         executable,
         address,
@@ -407,12 +458,25 @@ fn explain(
         },
         port,
         protocol,
-    });
+    };
+    let decision = policy.decide(&facts);
     let mut result = serde_json::to_value(&decision)?;
+    if policy.requires_identity(&facts, &decision) {
+        result["requires_identity"] = true.into();
+    }
+    if let wayline_policy::Route::Proxy { id, .. } = &decision.route
+        && let Some(proxy) = config
+            .current()?
+            .proxies
+            .iter()
+            .find(|p| &p.id == id && p.options.is_some())
+    {
+        result["selection"] = json!(crate::upstream::selection(proxy, config.default_core));
+    }
     if decision.needs_address {
         result["requires_ip"] = true.into();
     }
-    if address.is_some_and(|ip| bypasses_loopback(bypass_loopback, ip, port)) {
+    if address.is_some_and(|ip| bypasses_loopback(config.bypass_loopback, ip, port)) {
         result["bypassed_loopback"] = true.into();
     }
     Ok(result)

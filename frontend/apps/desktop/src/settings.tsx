@@ -166,6 +166,14 @@ export function Settings(props: { model: Model; updates: Updates; omarchy: boole
             ]} />
         </View>
         <If when={systemServices}><LoginSettings model={model} class={`${row} border-t border-border`} /></If>
+        <View class={`${row} border-t border-border`}>
+          <Mark icon={Server} tone="blue" />
+          <Text class="flex-1 text-sm font-medium text-foreground">{t("outboundCore")}</Text>
+          <Select class="w-[165px]" accessibilityLabel={t("outboundCore")} testID="default-core"
+            value={config()?.default_core ?? "auto"} disabled={!model.ready()}
+            onValueChange={({ value }) => { if (value) void model.apply({ type: "default_core", core: value === "auto" ? null : value }); }}
+            items={[{ value: "auto", title: t("automaticCore") }, { value: "sing_box", title: "sing-box" }, { value: "concord", title: "Concord" }]} />
+        </View>
         <View class={`${link} border-t border-border`} role="button" focusable accessibilityLabel={t("domainResolution")} testID="edit-dns"
           disabled={!model.ready() || !config() || summary()?.managed_dns === false}
           onPress={() => model.show((close) => <DnsEditor model={model} values={config()!.profile.dns} close={close} />)}>
@@ -224,7 +232,7 @@ function DnsEditor(props: { model: Model; values: DnsSettings; close: () => void
   const mode = signal(values.mode);
   const proxy = signal(values.proxy || model.config()?.profile.proxies[0]?.id || "");
   const url = signal(values.url);
-  const provider = signal(providers.find((item) => item.url === values.url)?.url ?? (values.url ? "custom" : providers[0].url));
+  const provider = signal(providers.find((item) => item.url === values.url)?.url ?? (values.url || values.url_withheld ? "custom" : providers[0].url));
   const include = signal(values.include);
   const exclude = signal(values.exclude);
   const expanded = signal(Boolean(values.include.length || values.exclude.length));
@@ -232,7 +240,7 @@ function DnsEditor(props: { model: Model; values: DnsSettings; close: () => void
   const needsProxy = () => mode() !== "system";
   const save = async () => {
     const settings = { mode: mode(), proxy: proxy(), url: needsProxy() ? (provider() === "custom" ? url().trim() : provider()) : values.url, include: include(), exclude: exclude() };
-    if (!await model.apply({ type: "dns", settings }, revision)) return false;
+    if (!await model.apply({ type: "dns", settings, keep_url: Boolean(values.url_withheld && !settings.url) }, revision)) return false;
     toast.success(t("saved"));
     return true;
   };
@@ -241,7 +249,7 @@ function DnsEditor(props: { model: Model; values: DnsSettings; close: () => void
     dirty={mode() !== values.mode || url() !== values.url || (needsProxy() && (proxy() !== values.proxy || provider() !== (values.url || providers[0].url) && provider() !== "custom"))
       || include() !== values.include || exclude() !== values.exclude}
     profileMenu save={save} canSave={initialProfile === model.config()?.profile.id &&
-      (!needsProxy() || Boolean(proxy()) && (provider() !== "custom" || Boolean(url().trim()) && !badUrl()))}>
+      (!needsProxy() || Boolean(proxy()) && (provider() !== "custom" || (url().trim() ? !badUrl() : Boolean(values.url_withheld))))}>
     <Choices label={t("dnsMethod")} testID="dns-mode" layout="list" value={mode()} set={mode.set} options={[
       { value: "system", title: t("system"), icon: Wifi, hint: t("systemDnsHelp") },
       { value: "auto", title: t("autoDns"), icon: Waypoints, hint: t("autoDnsHelp") },
@@ -257,7 +265,7 @@ function DnsEditor(props: { model: Model; values: DnsSettings; close: () => void
       <PickerField label={t("dnsProvider")} value={provider()} set={provider.set} options={[
         ...providers.map((item) => ({ value: item.url, title: item.name })), { value: "custom", title: t("custom") },
       ]} />
-      <If when={provider() === "custom"}><Entry label={t("dnsEndpoint")} value={url()} set={url.set} type="url" placeholder="https://…"
+      <If when={provider() === "custom"}><Entry label={t("dnsEndpoint")} value={url()} set={url.set} type="url" placeholder={values.url_withheld ? t("keepSecret") : "https://…"}
         error={badUrl() ? t("malformedLink") : undefined} /></If>
       <Disclosure label={t("advanced")} expanded={expanded()} toggle={() => expanded.update((value) => !value)} />
       <If when={expanded()}>

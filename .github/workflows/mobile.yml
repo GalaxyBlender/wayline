@@ -1,0 +1,63 @@
+name: Mobile host checks
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "apps/mobile/**"
+      - "apps/service/**"
+      - "libs/concord/**"
+      - "libs/policy/**"
+      - "frontend/apps/mobile/**"
+      - "frontend/apps/shared/**"
+      - "Cargo.*"
+      - ".github/workflows/mobile.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: v0.11.1
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+      - name: Build the Android 10+ APK
+        run: |
+          rustup target add aarch64-linux-android
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "ndk;28.2.13676358"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+          bash apps/mobile/build.sh android
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          cache: false
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: v0.11.1
+      - run: |
+          nsh check
+          nsh test
+        working-directory: frontend/apps/mobile
+      - name: Build and embed the packet tunnel extension without signing
+        run: |
+          rustup target add aarch64-apple-ios
+          brew install xcodegen
+          bash apps/mobile/build.sh ios

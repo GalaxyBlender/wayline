@@ -34,16 +34,18 @@ pub struct Backend {
     bundled: bool,
 }
 
-impl Backend {
-    pub const NAME: &str = "windows";
-    pub const MANAGED_DNS: bool = true;
-
-    pub fn new() -> Self {
+impl Default for Backend {
+    fn default() -> Self {
         Self {
             bundled: std::env::current_exe()
                 .is_ok_and(|program| program.with_file_name(HELPER).exists()),
         }
     }
+}
+
+impl Backend {
+    pub const NAME: &str = "windows";
+    pub const MANAGED_DNS: bool = true;
 
     pub fn present(&self) -> bool {
         device::present()

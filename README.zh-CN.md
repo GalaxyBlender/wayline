@@ -2,15 +2,13 @@
 
 [English](README.md) | **简体中文**
 
-WayLine 是一款无需 TUN 的分应用代理客户端。你可以决定哪些应用走代理、哪些直连，以及阻止哪些连接。
+WayLine 是一款分应用代理客户端。你可以决定哪些应用走代理、哪些直连，以及阻止哪些连接。
 
 ![规则页，包含浏览器、Git、局域网和遥测的规则](docs/images/rules.zh-CN.png)
 
 ## 为什么选择 WayLine
 
-想让一个应用走代理，通常要么应用自己支持代理设置，要么用虚拟网卡（TUN）接管整个系统的流量。WayLine 两者都不需要：
-
-- **不使用 TUN。** 不添加虚拟网卡，也不修改路由、DNS 设置或系统代理。
+- **Linux 默认原生接管。** 使用 eBPF，不修改路由、DNS 设置或系统代理。开发者也可在[独立的应用网络命名空间](docs/development.md#isolated-linux-tun)中使用 TUN。
 - **应用无需任何设置。** 任何应用都可以走代理，包括命令行工具和没有代理选项的程序。
 - **每个应用单独选择出口。** 浏览器走一个代理，Git 走另一个，其他应用保持直连。
 
@@ -19,6 +17,7 @@ WayLine 是一款无需 TUN 的分应用代理客户端。你可以决定哪些�
 - **规则：** 按应用、域名、IP 段、端口或 GFWList 等在线列表设置，保存前可以先测试效果。
 - **实时连接：** 查看哪个应用连接了哪里、命中了哪条规则、用了多少流量。
 - **代理协议：** SOCKS5、HTTP CONNECT、Shadowsocks、VMess、VLESS、Trojan、AnyTLS、Hysteria、Hysteria2、TUIC、Snell 和 SSH。
+- **出站内核：** 默认自动选择，支持全局指定 sing-box 或 Concord，也可以为单个节点指定内核。支持范围见[内核选择说明](docs/core-selection.md)。
 - **分享链接和订阅：** 自动添加代理，并保持更新。
 - **多个配置：** 分开保存不同的代理和规则。
 - **DNS：** 使用系统 DNS，或通过代理使用加密 DNS。
@@ -33,6 +32,7 @@ WayLine 是一款无需 TUN 的分应用代理客户端。你可以决定哪些�
 | Arch Linux 及其衍生发行版，x86-64 | 正式支持，在 Linux 7.3 上测试 |
 | Windows 10 及以上，x86-64 | 预览版，可以编辑配置和测试规则，下载的版本还不能分流连接 |
 | macOS 14 及以上，Apple 芯片和 Intel | 预览版，与 Windows 相同 |
+| Android 10 及以上、iOS 16 及以上，ARM64 | [VPN 客户端开发中](apps/mobile/README.md)，原生构建和签名尚未验证 |
 
 ## 安装
 
@@ -79,6 +79,8 @@ WayLine 会自动检查新版本。在**设置 → 更新**中点击**立即更�
 
 没有命中任何规则的连接会直连。可以在**规则 → 其他连接**中更改。
 
+在**设置 → 出站内核**中选择默认内核，在**代理 → … → 出站内核**中单独指定节点。切换只影响新连接。代理失败时不会自动切换内核或改为直连。
+
 配置、列表、DNS 和命令行的用法见[用户指南](docs/user-guide.md)（英文）。
 
 ## 从源码构建
@@ -95,7 +97,7 @@ cd wayline
 安装构建工具：
 
 ```sh
-sudo pacman -S --needed base-devel bpf-linker clang go gtk4 libbpf rustup
+sudo pacman -S --needed base-devel bpf-linker clang cmake go gtk4 libbpf rustup
 rustup default stable
 rustup toolchain install nightly --component rust-src
 ```
@@ -103,7 +105,7 @@ rustup toolchain install nightly --component rust-src
 构建并安装软件包：
 
 ```sh
-cargo build --workspace --release --locked
+cargo build --workspace --exclude wayline-mobile --release --locked
 (cd libs/platform/linux/ebpf && cargo +nightly build --release --locked --target bpfel-unknown-none -Z build-std=core)
 (cd frontend/apps/desktop && nsh package --target linux --out ../../../.local/desktop-package)
 (cd packaging/arch && makepkg --syncdeps)
@@ -114,7 +116,7 @@ sudo pacman -U packaging/arch/wayline-*-x86_64.pkg.tar.zst
 
 ### macOS
 
-还需要 Python 3 和 Xcode 命令行工具（`xcode-select --install`）。
+还需要 Python 3、CMake 和 Xcode 命令行工具（`xcode-select --install`）。
 
 ```sh
 python3 packaging/desktop.py --out .local/desktop
@@ -123,7 +125,7 @@ open .local/desktop/WayLine.app
 
 ### Windows
 
-还需要 Python 3、Visual Studio C++ 生成工具和 [Inno Setup](https://jrsoftware.org/isinfo.php) 6。先[构建 `wlbox.dll`](https://github.com/GalaxyBlender/wayline-libbox/blob/master/docs/platforms.md#windows)（英文），再在 PowerShell 中填入 DLL 所在目录并运行：
+还需要 Python 3、Visual Studio C++ 生成工具、CMake、NASM、LLVM 和 [Inno Setup](https://jrsoftware.org/isinfo.php) 6。先使用 `Cargo.lock` 锁定的版本[构建 `wlbox.dll`](https://github.com/GalaxyBlender/wayline-libbox/blob/master/docs/platforms.md#windows)（英文），再在 PowerShell 中填入 DLL 所在目录并运行：
 
 ```powershell
 $env:WLBOX_NATIVE_LIB_DIR = "C:\path\to\wlbox"
@@ -144,4 +146,4 @@ python packaging/desktop.py --out .local/desktop
 
 WayLine 是自由软件，采用 [GPL-3.0-or-later](LICENSE) 许可证。`libs/platform/linux/` 中的代码采用 [MIT 许可证](libs/platform/linux/LICENSE)。
 
-代理连接通过 [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox) 使用 [sing-box](https://github.com/SagerNet/sing-box)，后者有[单独的版权声明和条款](LICENSE.sing-box)。WayLine 与 sing-box 项目没有隶属关系，也未获其认可。
+代理连接使用 [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox) 封装的 [sing-box](https://github.com/SagerNet/sing-box) 或 [Concord](https://github.com/concord-net/concord)。详见 [sing-box 版权声明和条款](LICENSE.sing-box)及 [Concord 第三方声明](LICENSE.concord-notices)。WayLine 与 sing-box 项目没有隶属关系，也未获其认可。

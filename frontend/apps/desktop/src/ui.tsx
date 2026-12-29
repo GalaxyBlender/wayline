@@ -20,6 +20,7 @@ export type Model = {
   ready: Accessor<boolean>;
   /** Why the last request failed. */
   error: Accessor<Failure | null>;
+  errorText: Accessor<string>;
   run<T>(op: string, fields?: Record<string, unknown>): Promise<T | null>;
   apply(change: Record<string, unknown>, revision?: number): Promise<boolean>;
   show: (editor: (close: () => void) => JSX.Element) => void;
@@ -254,7 +255,7 @@ export function Editor(props: {
     <If when={model.error()}>
       <View class="flex-row items-center gap-2 border-t border-border px-5 py-2">
         <Icon icon={TriangleAlert} size={16} class="text-destructive" />
-        <Text class="min-w-0 flex-1 text-sm text-destructive">{model.t(model.error()!)}</Text>
+        <Text class="min-w-0 flex-1 text-sm text-destructive">{model.errorText()}</Text>
       </View>
     </If>
     <If when={switchTo()} else={<If when={discard()}>
@@ -305,7 +306,7 @@ export function Confirm(props: {
         <DialogTitle text={props.title} />
         <DialogDescription text={props.detail} />
       </DialogHeader>
-      <If when={props.model.error()}><Text class="text-sm text-destructive">{props.model.t(props.model.error()!)}</Text></If>
+      <If when={props.model.error()}><Text class="text-sm text-destructive">{props.model.errorText()}</Text></If>
       <DialogFooter>
         <Button label={props.model.t("cancel")} variant="outline" disabled={props.model.busy()} onPress={() => open.set(false)} />
         <Button label={props.label} variant="destructive" disabled={!props.model.ready()}

@@ -1,16 +1,27 @@
 use anyhow::{Context, Result, ensure};
 use std::{fs, io::Write, path::Path};
 
-#[cfg(unix)]
+#[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
 #[path = "local/unix.rs"]
 mod platform;
 #[cfg(windows)]
 #[path = "local/windows.rs"]
 mod platform;
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub use platform::{Listener, config_path, connect, runtime, shutdown};
 #[cfg(windows)]
-pub use platform::owner;
-pub use platform::{Listener, config_path, connect, create_private_file, runtime, shutdown};
+pub use platform::{create_private_file, owner};
+
+#[cfg(unix)]
+pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
+    use std::os::unix::fs::OpenOptionsExt;
+    fs::OpenOptions::new()
+        .create_new(true)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+}
 
 #[derive(Clone, Copy)]
 pub struct Instance<'a>(Option<&'a str>);

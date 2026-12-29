@@ -31,7 +31,9 @@ When you check a subscription, WayLine shows how many entries it skipped, such a
 
 An update replaces only the subscription's proxies. If it would remove a proxy that you use, WayLine keeps the previous version until you choose a replacement.
 
-Choose **Manage profiles** to update, rename, duplicate, or export a profile, or to import a WayLine profile file. Exports leave out proxy credentials, download links, and update settings. After you import a profile, edit its proxies to enter the credentials again. To keep the credentials, duplicate the profile instead.
+Choose **Manage profiles** to update, rename, duplicate, or export a profile, or to import a WayLine profile file. Exports leave out proxy credentials, download links, and update settings. To keep the credentials on this device, duplicate the profile.
+
+Stop routing before importing a profile whose rules, default route or DNS use a proxy with missing credentials. Edit those proxies before starting routing again. If the profile uses a private DNS endpoint, choose a public `https://host/dns-query` endpoint or system DNS before exporting. Custom paths and queries can contain tokens.
 
 ## Proxies
 
@@ -53,6 +55,10 @@ Add `#name` to a link to name the proxy. Percent-encode reserved characters in u
 To add a proxy without a link, choose **Enter details** and pick its protocol. Type in the field to search.
 
 To change a proxy, select it in the list. WayLine doesn't show saved passwords and keys. Leave those fields blank to keep them.
+
+**Settings → Outbound core** controls how WayLine connects to proxies. **Automatic** currently chooses sing-box for standard nodes and Concord for supported VLESS XHTTP links. XHTTP is experimental. To override the setting for just one proxy, choose **Proxies → … → Outbound core**. Choose **Use global setting** to remove the override. The proxy list shows the effective core.
+
+WayLine checks the choice before saving. If the chosen core cannot preserve a setting, the error lists the affected proxies and fields. For example, a SOCKS4 node needs sing-box. Pin that node first if you want to select Concord globally. Changing the core affects new connections. If a connection fails, WayLine reports the failure without switching cores or connecting directly.
 
 **Let the proxy look up domains** sends hostnames to the proxy, so names are resolved where it runs. If WayLine can't identify the name, it sends the IP address.
 
@@ -100,6 +106,8 @@ For closed, failed, and blocked connections, open **Settings → Diagnostics →
 - **Stop routing**, in the menu next to it, also ends the connections that WayLine is handling.
 
 **Block** rules don't apply while routing is paused or stopped.
+
+The experimental Linux namespace TUN has only **Stop routing**. Stopping it removes the isolated applications’ default routes. Native Linux capture remains the default.
 
 ## Localhost connections
 

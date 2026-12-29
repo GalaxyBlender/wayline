@@ -176,6 +176,7 @@ export const endpoint: FieldSpec[] = [
 ];
 
 export const transports = [
+  { value: "xhttp", title: "XHTTP" },
   { value: "tcp", title: "TCP" }, { value: "ws", title: "WebSocket" }, { value: "grpc", title: "gRPC" },
   { value: "httpupgrade", title: "HTTPUpgrade" }, { value: "http", title: "HTTP" }, { value: "quic", title: "QUIC" },
 ];
@@ -183,9 +184,10 @@ export const transports = [
 const over = (...types: string[]) => (options: Options) => types.includes(transportOf(options));
 export const transportFields: FieldSpec[] = [
   { path: "/transport/service_name", label: { name: "Service name" }, kind: "text", when: over("grpc") },
-  { path: "/transport/path", label: "path", kind: "text", placeholder: "/", half: true, when: over("ws", "httpupgrade", "http") },
+  { path: "/transport/path", label: "path", kind: "text", placeholder: "/", half: true, when: over("ws", "httpupgrade", "http", "xhttp") },
+  { path: "/transport/mode", label: { name: "Mode" }, kind: "text", placeholder: "auto", when: over("xhttp") },
   { path: "/transport/headers/Host", label: { name: "Host" }, kind: "text", placeholder: "example.com", half: true, when: over("ws") },
-  { path: "/transport/host", label: { name: "Host" }, kind: "text", placeholder: "example.com", half: true, when: over("httpupgrade") },
+  { path: "/transport/host", label: { name: "Host" }, kind: "text", placeholder: "example.com", half: true, when: over("httpupgrade", "xhttp") },
   { path: "/transport/host", label: { name: "Host" }, kind: "list", placeholder: "example.com", half: true, when: over("http") },
 ];
 

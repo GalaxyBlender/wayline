@@ -10,6 +10,67 @@ use std::{
 };
 
 #[test]
+fn mixed_cores_survive_restart_and_incompatible_changes_are_atomic() {
+    let scratch = Scratch::new();
+    let mut service = scratch.service();
+    scratch.ready(&mut service);
+    let input = "socks4a://one.example:1080#Legacy\nsocks5h://two.example:1080#Modern\nvless://5f6b6b0e-3a0e-4f0c-9c57-0d1f0d7a1b2c@three.example:443?security=tls&type=xhttp&path=%2Frelay&mode=packet-up#XHTTP";
+    let reply = scratch
+        .request(json!({"v":1, "op":"import_proxies", "revision":0, "content":input}))
+        .unwrap();
+    assert_eq!(reply["data"]["imported"]["added"], 3, "{reply}");
+    let proxies = &reply["data"]["profile"]["proxies"];
+    assert_eq!(proxies[0]["selection"]["core"], "sing_box");
+    assert_eq!(
+        proxies[2]["selection"],
+        json!({"core":"concord","reason":"xhttp"})
+    );
+    let apply = |revision: u64, change: Value| {
+        scratch
+            .request(json!({"v":1,"op":"apply","revision":revision,"change":change}))
+            .unwrap()
+    };
+    for core in ["concord", "sing_box"] {
+        let rejected = apply(1, json!({"type":"default_core","core":core}));
+        assert_eq!(rejected["code"], "unsupported_proxy", "{rejected}");
+        let (index, field) = if core == "concord" {
+            (0, "version")
+        } else {
+            (2, "transport.type")
+        };
+        let message = rejected["error"].as_str().unwrap();
+        assert_eq!(rejected["conflicts"][0]["core"], core);
+        assert_eq!(rejected["conflicts"][0]["field"], field);
+        assert!(
+            message.contains(proxies[index]["id"].as_str().unwrap()),
+            "{message}"
+        );
+        assert!(message.contains(field), "{message}");
+        assert!(!rejected.to_string().contains("5f6b6b0e"));
+    }
+    let pinned = apply(
+        1,
+        json!({"type":"proxy_core","id":proxies[0]["id"],"core":"sing_box"}),
+    );
+    assert_eq!(pinned["data"]["revision"], 2);
+    let changed = apply(2, json!({"type":"default_core","core":"concord"}));
+    assert_eq!(changed["data"]["revision"], 3, "{changed}");
+    drop(service);
+    let mut service = scratch.service();
+    let snapshot = scratch.ready(&mut service);
+    let nodes = &snapshot["config"]["profile"]["proxies"];
+    assert_eq!(
+        nodes[0]["selection"],
+        json!({"core":"sing_box","reason":"node"})
+    );
+    assert_eq!(
+        nodes[1]["selection"],
+        json!({"core":"concord","reason":"global"})
+    );
+    assert_eq!(nodes[2]["traits"]["transport"], "xhttp");
+}
+
+#[test]
 fn named_instance_previews_application_rules_and_persists_revisions() {
     let scratch = Scratch::new();
     let mut service = scratch.service();
@@ -55,6 +116,11 @@ fn named_instance_previews_application_rules_and_persists_revisions() {
     drop(service);
     let mut service = scratch.service();
     assert_eq!(scratch.ready(&mut service)["config"]["revision"], 2);
+    let uncertain = scratch
+        .request(json!({"v":1,"op":"explain","process":"",
+        "host":"127.0.0.1","port":12345,"protocol":"tcp"}))
+        .unwrap();
+    assert_eq!(uncertain["data"]["requires_identity"], true);
     for (process, action) in [(selected, "block"), (other, "direct")] {
         let preview = scratch
             .request(json!({ "v": 1, "op": "explain", "process": process,
@@ -249,6 +315,7 @@ fn linked_proxies_keep_their_credentials_private_and_survive_edits() {
     let node = json!({
         "id": "link-1", "name": "Node", "protocol": "vless", "host": "node.example", "port": 443,
         "udp": true, "remote_dns": true, "incomplete": false, "subscribed": false, "usage": [],
+        "core": null, "selection": {"core":"sing_box", "reason":"baseline"},
         "traits": { "version": null, "transport": null, "security": "tls" },
     });
     assert_eq!(proxies[0], node);
@@ -328,7 +395,7 @@ fn linked_proxies_keep_their_credentials_private_and_survive_edits() {
 
     let rejected = call(
         "validate_proxy_address",
-        json!({ "address": format!("vless://{UUID}@node.example:443?type=xhttp") }),
+        json!({ "address": format!("vless://{UUID}@node.example:443?type=xhttp&extra=unsupported") }),
     );
     assert_eq!(rejected["code"], "unsupported_proxy", "{rejected}");
 
@@ -346,6 +413,24 @@ fn linked_proxies_keep_their_credentials_private_and_survive_edits() {
     );
     let proxy = &switched["data"]["profile"]["proxies"][0];
     assert_eq!(proxy["incomplete"], true, "{switched}");
+    let applied = call(
+        "apply",
+        json!({"revision":7, "change":{
+            "type":"dns","settings":{"mode":"proxy_query","proxy":"link-1",
+            "url":"https://dns.example/dns-query?token=private-token"}
+        }}),
+    );
+    assert_eq!(
+        applied["data"]["profile"]["dns"]["url_withheld"], true,
+        "{applied}"
+    );
+    assert!(!applied.to_string().contains("private-token"));
+    let denied = call(
+        "export_profile_file",
+        json!({"id":"restored","path":scratch.directory.join("private.json")}),
+    );
+    assert_eq!(denied["code"], "invalid_dns", "{denied}");
+    assert_eq!(call("start", json!({}))["code"], "invalid_proxy");
     let failed = call("test", json!({ "id": "link-1", "target": "127.0.0.1:1" }));
     assert_eq!(failed["ok"], false);
     assert!(

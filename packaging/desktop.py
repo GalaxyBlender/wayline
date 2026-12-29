@@ -68,6 +68,7 @@ def build_programs(target, suffix, driver, certificate):
     for file in [
         ROOT / "LICENSE",
         ROOT / "LICENSE.sing-box",
+        ROOT / "LICENSE.concord-notices",
         *DESKTOP.glob("LICENSE.*"),
     ]:
         shutil.copy2(file, licenses)

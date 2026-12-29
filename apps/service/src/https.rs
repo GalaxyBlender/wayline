@@ -108,8 +108,6 @@ pub async fn handshake(host: &str, stream: Box<dyn Stream>) -> Result<TlsStream<
         let roots = RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        // The suggested aws-lc-rs adds a second C library to the build.
-        #[expect(deprecated)]
         let provider = ring::default_provider();
         Arc::new(
             ClientConfig::builder_with_provider(Arc::new(provider))

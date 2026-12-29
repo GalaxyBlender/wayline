@@ -24,6 +24,7 @@ jobs:
           version=${GITHUB_REF_NAME#v}
           ! grep -LF "$version" Cargo.toml libs/platform/linux/{abi,ebpf}/Cargo.toml \
             frontend/apps/desktop/nsh.json frontend/apps/desktop/ext/wayline-native/Cargo.toml \
+            frontend/apps/mobile/nsh.json apps/mobile/android/build.gradle.kts apps/mobile/ios/project.yml \
             integrations/omarchy/dev.wayline.bar/manifest.json \
             packaging/arch/PKGBUILD | grep .
       - uses: actions/setup-go@v7
@@ -39,7 +40,7 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux:base-devel
     steps:
-      - run: pacman -Syu --noconfirm clang git go gtk4 libbpf nodejs polkit rustup unzip zstd
+      - run: pacman -Syu --noconfirm clang cmake git go gtk4 libbpf nodejs polkit rustup unzip zstd
       - uses: actions/checkout@v7
       # The setup-nsh action doesn't work in a container.
       - name: Install NSH
@@ -55,7 +56,7 @@ jobs:
           echo "0e9b2b30f68898177f1cb6f0ecbfa909a82479473a49a0ef66529fd088e3e410  bpf-linker-x86_64-unknown-linux-musl.tar.zst" | sha256sum --check
           tar -C /usr/local/bin -xf bpf-linker-x86_64-unknown-linux-musl.tar.zst
           rm bpf-linker-x86_64-unknown-linux-musl.tar.zst
-      - run: cargo build --workspace --release --locked
+      - run: cargo build --workspace --exclude wayline-mobile --release --locked
       - run: cargo +nightly build --release --locked --target bpfel-unknown-none -Z build-std=core
         working-directory: libs/platform/linux/ebpf
       - run: nsh package --target linux --out ../../../.local/desktop-package
@@ -162,6 +163,11 @@ jobs:
         with:
           name: wlbox
           path: wlbox
+      - name: Set up NASM for BoringSSL
+        shell: pwsh
+        run: |
+          choco install nasm -y --no-progress
+          "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
       - run: cargo clippy -p wayline-service -p wayline-windows-helper --all-targets --locked -- -D warnings
       - name: Test
         run: |

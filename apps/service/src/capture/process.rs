@@ -29,7 +29,40 @@ pub struct Identity {
 }
 
 impl Identity {
+    pub fn device() -> Self {
+        Self {
+            key: Process {
+                pid: 0,
+                started: u64::MAX,
+            },
+            executable: None,
+            name: String::new(),
+            parent: 0,
+        }
+    }
+
+    pub fn package(uid: u32, name: String) -> Option<Self> {
+        if name.is_empty() || name.contains(['/', '\\']) {
+            return None;
+        }
+        Some(Self {
+            key: Process {
+                pid: 0,
+                started: u64::from(uid),
+            },
+            executable: None,
+            name,
+            parent: 0,
+        })
+    }
+
     pub fn read(pid: u32) -> Option<Self> {
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        {
+            let _ = pid;
+            None
+        }
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
         platform::read(pid)
     }
 

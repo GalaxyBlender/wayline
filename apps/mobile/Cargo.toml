@@ -1,0 +1,18 @@
+[package]
+name = "wayline-mobile"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[target.'cfg(unix)'.dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+wayline-policy.workspace = true
+wayline-service.workspace = true
+
+[lints]
+workspace = true

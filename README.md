@@ -2,15 +2,13 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-WayLine is a per-app proxy client that works without TUN. You choose which applications use a proxy, which connect directly, and which connections to block.
+WayLine is a per-app proxy client. You choose which applications use a proxy, which connect directly, and which connections to block.
 
 ![The Rules page, with rules for a browser, Git, the local network, and telemetry](docs/images/rules.png)
 
 ## Why WayLine
 
-Usually, an application can use a proxy only if it has its own proxy settings, or if a virtual network adapter (TUN) takes over the traffic of your whole system. WayLine needs neither:
-
-- **No TUN.** WayLine doesn't add a network adapter or change your routes, DNS settings, or system proxy.
+- **Native capture on Linux.** By default, WayLine uses eBPF and leaves your routes, DNS settings and system proxy alone. Developers can also use [TUN in an isolated application namespace](docs/development.md#isolated-linux-tun).
 - **No setup in your applications.** Any application can use a proxy, including command-line tools and programs without proxy settings.
 - **A route for every app.** Send your browser through one proxy and Git through another, and leave everything else on a direct connection.
 
@@ -19,6 +17,7 @@ Usually, an application can use a proxy only if it has its own proxy settings, o
 - **Rules** for applications, domains, IP ranges, ports, and online lists such as GFWList. Test a rule before you save it.
 - **Live connections** show which app connects where, which rule applied, and how much data it used.
 - **Proxy protocols:** SOCKS5, HTTP CONNECT, Shadowsocks, VMess, VLESS, Trojan, AnyTLS, Hysteria, Hysteria2, TUIC, Snell, and SSH.
+- **Outbound cores:** Use Automatic or select sing-box or Concord globally and per proxy. See [core selection](docs/core-selection.md) for supported combinations.
 - **Share links and subscriptions** add proxies for you and keep them up to date.
 - **Profiles** keep separate sets of proxies and rules.
 - **DNS** through the system, or encrypted through a proxy.
@@ -33,6 +32,7 @@ Usually, an application can use a proxy only if it has its own proxy settings, o
 | Arch Linux and distributions based on it, x86-64 | Supported. Tested on Linux 7.3 |
 | Windows 10 or later, x86-64 | Preview. You can edit profiles and test rules. The downloads can't route connections yet |
 | macOS 14 or later, Apple silicon and Intel | Preview, as on Windows |
+| Android 10+ and iOS 16+, ARM64 | [VPN clients in development](apps/mobile/README.md). Native builds and signing remain unverified |
 
 ## Install
 
@@ -77,6 +77,8 @@ To remove WayLine, see [Uninstall](docs/user-guide.md#uninstall).
 
 Connections that match no rule go direct. To change this, choose **Rules → Other connections**.
 
+**Settings → Outbound core** sets the default. Use **Proxies → … → Outbound core** to override it for one proxy. A failed connection stays failed. Existing connections keep their core when you change the setting.
+
 The [user guide](docs/user-guide.md) covers profiles, lists, DNS, and the command line.
 
 ## Build from source
@@ -93,7 +95,7 @@ cd wayline
 Install the tools:
 
 ```sh
-sudo pacman -S --needed base-devel bpf-linker clang go gtk4 libbpf rustup
+sudo pacman -S --needed base-devel bpf-linker clang cmake go gtk4 libbpf rustup
 rustup default stable
 rustup toolchain install nightly --component rust-src
 ```
@@ -101,7 +103,7 @@ rustup toolchain install nightly --component rust-src
 Build the package and install it:
 
 ```sh
-cargo build --workspace --release --locked
+cargo build --workspace --exclude wayline-mobile --release --locked
 (cd libs/platform/linux/ebpf && cargo +nightly build --release --locked --target bpfel-unknown-none -Z build-std=core)
 (cd frontend/apps/desktop && nsh package --target linux --out ../../../.local/desktop-package)
 (cd packaging/arch && makepkg --syncdeps)
@@ -112,7 +114,7 @@ Then open WayLine as described under [Install](#linux).
 
 ### macOS
 
-You also need Python 3 and the Xcode command-line tools (`xcode-select --install`).
+You also need Python 3, CMake and the Xcode command-line tools (`xcode-select --install`).
 
 ```sh
 python3 packaging/desktop.py --out .local/desktop
@@ -121,7 +123,7 @@ open .local/desktop/WayLine.app
 
 ### Windows
 
-You also need Python 3, the Visual Studio C++ Build Tools, and [Inno Setup](https://jrsoftware.org/isinfo.php) 6. First [build `wlbox.dll`](https://github.com/GalaxyBlender/wayline-libbox/blob/master/docs/platforms.md#windows), then run this in PowerShell with the directory of the DLL:
+You also need Python 3, the Visual Studio C++ Build Tools, CMake, NASM, LLVM and [Inno Setup](https://jrsoftware.org/isinfo.php) 6. First [build `wlbox.dll`](https://github.com/GalaxyBlender/wayline-libbox/blob/master/docs/platforms.md#windows) from the revision in `Cargo.lock`, then run this in PowerShell with the directory of the DLL:
 
 ```powershell
 $env:WLBOX_NATIVE_LIB_DIR = "C:\path\to\wlbox"
@@ -142,4 +144,4 @@ To work on the code, see [Development](docs/development.md) and [Architecture](d
 
 WayLine is free software under [GPL-3.0-or-later](LICENSE). The code in `libs/platform/linux/` is under the [MIT license](libs/platform/linux/LICENSE).
 
-Proxy connections use [sing-box](https://github.com/SagerNet/sing-box) through [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox). sing-box has [its own copyright notice and terms](LICENSE.sing-box). WayLine is not affiliated with or endorsed by the sing-box project.
+Proxy connections use [sing-box](https://github.com/SagerNet/sing-box) through [WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox) or [Concord](https://github.com/concord-net/concord). See the [sing-box terms](LICENSE.sing-box) and [Concord third-party notices](LICENSE.concord-notices). WayLine is not affiliated with or endorsed by the sing-box project.

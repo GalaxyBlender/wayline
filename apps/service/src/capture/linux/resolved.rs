@@ -2,7 +2,7 @@
 
 use crate::capture::{
     Identity, MAX_FLOWS,
-    dns::{Origin, Resolver, wants_alias},
+    dns::{Origin, Resolver, allows_delegation, wants_alias},
     routing::Session,
 };
 use anyhow::{Context, Result, ensure};
@@ -86,6 +86,25 @@ async fn relay(client: UnixStream, session: &Session) -> Result<()> {
             None
         };
         let oneway = request["oneway"].as_bool() == Some(true);
+        if session.enabled.load(Relaxed)
+            && identity.is_none()
+            && let Some(host) = hostname.as_deref()
+            && host.parse::<IpAddr>().is_err()
+        {
+            let rules = crate::upstream::current(&session.ruleset);
+            if allows_delegation(rules.policy.dns(), host)
+                && rules.policy.unknown_owner_needs_remote_dns(host)
+            {
+                if !oneway {
+                    write_frame(
+                        client.get_mut(),
+                        br#"{"error":"io.systemd.Resolve.NoNameServers","parameters":{}}"#,
+                    )
+                    .await?;
+                }
+                continue;
+            }
+        }
         if session.enabled.load(Relaxed)
             && !oneway
             && request["more"].as_bool() != Some(true)

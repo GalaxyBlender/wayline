@@ -1,11 +1,13 @@
 [workspace]
 members = [
     "apps/linux-helper",
+    "apps/mobile",
     "apps/service",
     "apps/windows-helper",
     "libs/platform/linux/abi",
     "libs/platform/windows/abi",
     "libs/policy",
+    "libs/concord",
 ]
 # Built for the BPF target with a nightly toolchain.
 exclude = ["libs/platform/linux/ebpf"]
@@ -31,9 +33,27 @@ libbox = { git = "https://github.com/GalaxyBlender/wayline-libbox", tag = "v0.1.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
-tokio = { version = "1", features = ["rt", "net", "io-util", "macros", "time", "signal", "sync"] }
+tokio = { version = "=1.54.1", features = ["rt", "net", "io-util", "macros", "time", "signal", "sync"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 wayline-linux-abi = { path = "libs/platform/linux/abi" }
 wayline-policy = { path = "libs/policy" }
+wayline-service = { path = "apps/service" }
 wayline-windows-abi = { path = "libs/platform/windows/abi" }
+wayline-concord = { path = "libs/concord" }
+
+# Concord's transport and stack crates depend on APIs in its vendored patches.
+# Cargo reads patches only at the workspace root. Keep these on the same revision.
+[patch.crates-io]
+boring = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+gotatun = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+h2 = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+h3 = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+h3-quinn = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+mio = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+quinn = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+quinn-proto = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+rustls = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+shadowsocks = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+tokio = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+tun-rs = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }

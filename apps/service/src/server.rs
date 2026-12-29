@@ -31,6 +31,7 @@ impl Server {
     pub fn new(config: PathBuf, capture: Capture) -> Result<Self> {
         let store = Store::open(config)?;
         store.config.validate()?;
+        validate_apps(&capture, &store.config)?;
         let ruleset = Ruleset::open(&store.config, None)?;
         Ok(Self {
             session: format!(
@@ -49,6 +50,7 @@ impl Server {
     }
 
     pub async fn start(&mut self) -> Result<()> {
+        validate_routing(&self.store.config)?;
         self.capture
             .start(
                 self.ruleset.clone(),
@@ -61,6 +63,12 @@ impl Server {
 
     pub async fn stop(&mut self) {
         self.capture.stop().await;
+    }
+
+    pub(crate) fn tunnel_exit(&self) -> Result<tokio::sync::watch::Receiver<()>> {
+        self.capture
+            .tunnel_exit()
+            .context("No active packet tunnel")
     }
 
     pub async fn pause(&mut self, paused: bool) -> Result<()> {
@@ -87,6 +95,10 @@ impl Server {
             .checked_add(1)
             .context("Revision limit reached")?;
         next.validate()?;
+        validate_apps(&self.capture, &next)?;
+        if matches!(self.capture.info().engine, "running" | "paused") {
+            validate_routing(&next)?;
+        }
         let ruleset = Ruleset::open(&next, Some(&current(&self.ruleset)))?;
         // A failed save must not allow any connection to bypass the current rules.
         self.store.persist(&next)?;
@@ -132,6 +144,7 @@ impl Server {
             "helper_present": capture.helper_present,
             "helper_bundled": capture.helper_bundled,
             "capture_backend": capture.backend,
+            "app_rules": self.capture.app_rules,
             "managed_dns": capture.managed_dns,
             "native_dns": capture.native_dns,
             "pid": std::process::id(),
@@ -142,6 +155,42 @@ impl Server {
             "traffic": self.traffic.summary(),
         }))
     }
+}
+
+// A stripped export must be editable while capture is stopped. Never let
+// an enabled route or resolver start using such a node until it is complete.
+fn validate_routing(config: &Config) -> Result<()> {
+    let profile = config.current()?;
+    for proxy in profile.proxies.iter().filter(|p| p.options.is_none()) {
+        if profile.default_action == proxy.id
+            || profile
+                .rules
+                .iter()
+                .any(|r| r.enabled && r.action == proxy.id)
+            || (!matches!(profile.dns.mode, wayline_policy::DnsMode::System)
+                && profile.dns.proxy == proxy.id)
+        {
+            return Err(Error::new(
+                Code::InvalidProxy,
+                "Restore the missing proxy credentials before starting capture",
+            )
+            .into());
+        }
+    }
+    Ok(())
+}
+
+fn validate_apps(capture: &Capture, config: &Config) -> Result<()> {
+    if !capture.app_rules
+        && config
+            .current()?
+            .rules
+            .iter()
+            .any(|r| r.enabled && r.process.trim() != "*")
+    {
+        return Err(Error::new(Code::ActionFailed, "This VPN cannot identify applications").into());
+    }
+    Ok(())
 }
 
 /// Keeps the code of an error that has one.

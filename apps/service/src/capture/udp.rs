@@ -5,9 +5,8 @@ use super::{
     dns::DNS_PORT,
     routing::{Captured, Session},
 };
-use crate::upstream::{Upstream, target};
+use crate::upstream::{Address, UdpSession, Upstream, target};
 use anyhow::Result;
-use libbox::{Address, UdpSession};
 use std::{
     collections::HashMap,
     convert::Infallible,
@@ -38,6 +37,7 @@ pub(super) trait ReplyTo: Send + Sync + 'static {
 /// The relays of the datagrams that a platform reports. Each `K` stands for
 /// one socket of an application and one destination.
 pub(super) struct Flows<K> {
+    queue: usize,
     session: Arc<Session>,
     available: Arc<Semaphore>,
     senders: HashMap<K, mpsc::Sender<Vec<u8>>>,
@@ -48,11 +48,18 @@ impl<K: Eq + Hash> Flows<K> {
     /// `available` limits the relays, also across several of these.
     pub fn new(session: Arc<Session>, available: Arc<Semaphore>) -> Self {
         Self {
+            queue: QUEUE,
             session,
             available,
             senders: HashMap::new(),
             relays: JoinSet::new(),
         }
+    }
+
+    /// A batch is delivered synchronously, before the relay can drain it.
+    pub fn with_batch_size(mut self, size: usize) -> Self {
+        self.queue = self.queue.max(size);
+        self
     }
 
     /// Forgets relays that ended. Never finishes on its own, so it belongs
@@ -96,7 +103,7 @@ impl<K: Eq + Hash> Flows<K> {
                 return;
             }
         };
-        let (sender, receiver) = mpsc::channel(QUEUE);
+        let (sender, receiver) = mpsc::channel(self.queue);
         self.senders.insert(key, sender);
         let session = self.session.clone();
         self.relays.spawn(async move {

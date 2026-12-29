@@ -7,7 +7,7 @@ import {
   LayoutList, Monitor, Power, Search, Server, Waypoints, WifiOff,
 } from "nsh-icon-lucide";
 import { captureUnavailable } from "./capture";
-import type { Connection, Snapshot } from "./client";
+import { describeSelection, type Connection, type Snapshot } from "./client";
 import { routeName, RuleEditor } from "./rules";
 import { actionName, Editor, Empty, Header, pageInset, pageWidth, SearchField, type Model } from "./ui";
 import { AppMark, Hint, Mark, RouteBadge } from "./visuals";
@@ -373,7 +373,7 @@ function ConnectionDetails(props: { model: Model; connection: Connection; rates:
     <View class="rounded-xl border border-border p-4">
       <If when={profileName()}><Step icon={Layers} tone="blue" label={t("profile")} value={profileName()!} /></If>
       <Step icon={GitBranch} tone="violet" label={t("rule")} value={decision().rule_name ?? t("otherConnections")} />
-      <Step last icon={decision().route.action === "proxy" ? Server : decision().route.action === "block" ? Ban : ArrowUpRight} label={t("route")} value={routeName(model, decision().route)} />
+      <Step last icon={decision().route.action === "proxy" ? Server : decision().route.action === "block" ? Ban : ArrowUpRight} label={t("route")} value={`${routeName(model, decision().route)}${row().selection ? ` · ${describeSelection(row().selection!, t)}` : ""}`} />
     </View>
     <View class="flex-row items-center gap-4">
       <Each of={["received", "sent"] as const}>{(field) => <View class="min-w-0 flex-1 gap-1">

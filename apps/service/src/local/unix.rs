@@ -106,14 +106,6 @@ pub fn config_path(instance: Instance<'_>) -> Result<PathBuf> {
     Ok(directory.join("config.json"))
 }
 
-pub fn create_private_file(path: &Path) -> io::Result<File> {
-    fs::OpenOptions::new()
-        .create_new(true)
-        .write(true)
-        .mode(0o600)
-        .open(path)
-}
-
 pub async fn shutdown() -> io::Result<()> {
     let mut term = signal(SignalKind::terminate())?;
     let mut interrupt = signal(SignalKind::interrupt())?;

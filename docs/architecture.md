@@ -4,7 +4,7 @@
 
 ```text
 desktop app ──┐
-bar widget  ──┼── wayline-ctl ── control socket ── waylined ── libbox ── proxies
+bar widget  ──┼── wayline-ctl ── control socket ── waylined ── libbox or Concord ── proxies
 command line ─┘                                       │
                                                    capture
                                                       │
@@ -15,16 +15,20 @@ command line ─┘                                       │
 ```
 
 - **`waylined`** runs as your user. It holds the configuration, decides the route of each connection, and relays it.
-- **Capture** is the only part that needs more rights than your account has, and the only part that differs between systems. It tells `waylined` which process opened a connection and where the connection was going. It never sees rules, proxies, or credentials. See [Capture](#capture).
+- **Native desktop capture** uses a privileged helper or extension. It tells `waylined` which process opened a connection and where the connection was going. The helper never sees rules, proxies, or credentials. See [Capture](#capture).
 - **`wayline-ctl`** sends requests to `waylined`. The desktop app and the bar widget use it too.
 - **The desktop app** starts its own `waylined` on Windows and macOS and stops it when you quit. On Linux, `wayline-ctl open` asks systemd to start `waylined.service` if its socket is unavailable. `wayline-ctl start` can also request authorization to start `wayline-capture@<uid>.service` when capture is missing. Named instances never manage these services.
-- **[WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox)** runs inside `waylined` and makes every proxied connection. It is a separate project that other applications can use.
+- **[WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox)** and **[Concord](https://github.com/concord-net/concord)** run in process. The active configuration can use both for different nodes.
+- **Mobile clients** embed an NSH view. The Android VPN service or iOS packet tunnel extension owns the Rust runtime. The UI uses the `wayline.vpn` host channel for consent, start, stop and control requests. The host waits for a running service before acknowledging startup. Closing the view leaves the VPN running.
 
 ## Source layout
 
 | Path | Contents |
 | --- | --- |
 | `apps/service/` | `waylined` and `wayline-ctl` |
+| `apps/mobile/` | VPN worker, Android service and iOS packet extension sources |
+| `libs/concord/` | Concord outbound adapter and packet stack |
+| `frontend/apps/mobile/`, `frontend/apps/shared/` | Mobile NSH entry point, shared control types and translations |
 | `apps/linux-helper/` | The privileged helper for Linux, and the hook for the system resolver |
 | `apps/windows-helper/` | The service that reports lookups on Windows. It also installs itself and the driver |
 | `libs/policy/` | Configuration, rules, and list parsing, with no platform code |
@@ -48,19 +52,22 @@ Inside `apps/service/src/`, each module uses only those below it:
 | `capture` | Receives captured connections, relays them, and records traffic |
 | `downloads`, `probe` | Download from links and test proxies |
 | `https`, `outbound` | HTTPS requests, and reading proxies from links and forms |
-| `upstream` | Opens connections, directly or through libbox |
+| `upstream` | Prepares a revision's dialers and opens direct or proxied connections |
+| `node` | Compares provider settings and translates supported fields for Concord |
 
-Only `capture/linux.rs`, `capture/windows.rs`, `capture/macos.rs`, and the modules inside them differ between systems. Each has the same two types: a `Backend`, which knows whether its part of WayLine is there, and an `Engine`, which uses it while capture runs and reports what applications opened. The rest of `capture` is shared: `process` identifies the application, `routing` picks the route, `tcp` and `udp` move the data, `dns` answers lookups and remembers names, and `traffic` keeps the records.
+Native desktop backends supply flows. `capture/tunnel.rs` accepts an IP device and an optional socket owner lookup. The host owns socket exclusion and route lifetime. Both paths use `process` for identity, `routing` for decisions, `tcp` and `udp` for relay, `dns` for lookups and `traffic` for accounting. `Policy` keeps the proxy IDs needed for remote DNS. Credentials stay with the service and dialers.
 
 ## Capture
 
-Capture covers one user. Other users of the computer keep their normal connections, and so does `waylined` itself. **Direct** connections still pass through the relay, so they appear under **Connections**.
+Native desktop capture covers one user. Other users of the computer keep their normal connections, and so does `waylined` itself. **Direct** connections still pass through the relay, so they appear under **Connections**.
 
 When the service stops or loses its connection to capture, new connections take their normal route. **Block** rules stop working too, so don't use WayLine as a firewall.
 
 The service and capture check each other's version. If they differ, the service refuses to start capture with the code `capture_outdated`. If that part of WayLine isn't running, the code is `capture_missing`.
 
 ### Linux
+
+The optional [namespace TUN](development.md#isolated-linux-tun) covers applications in a separate network namespace. Only a short-lived setup thread enters that namespace. Closing the nonpersistent device removes its routes. Applications there lose their default route when capture stops. The following sections describe the default native backend.
 
 The login switches read systemd's enabled units. The user manager starts `waylined.service`, and the system manager starts the account's capture helper after `user@<uid>.service`. The optional `wayline-routing.service` runs once per login. It waits for both sockets without prompting for authorization or holding up the login target. Changing these settings leaves active connections alone.
 
@@ -97,7 +104,7 @@ When you start routing, the app asks macOS to turn on the extension it carries, 
 
 ## Proxied connections
 
-`upstream.rs` opens every proxied connection through a libbox dialer in the same process, including downloads, encrypted DNS, and proxy tests. The dialer opens no listening port.
+`upstream.rs` binds each complete node to one core before publishing the new ruleset, including nodes used for downloads, encrypted DNS and proxy tests. The adapters open no proxy listening port. A rejected configuration leaves the previous revision active. See [core selection](core-selection.md) for the supported combinations and remaining platform work.
 
 A configuration change replaces the rules and the dialer together. A connection never combines a decision from one configuration with a proxy from another, and open connections finish on the dialer they started with.
 
@@ -136,5 +143,7 @@ echo '{"v":1,"op":"summary"}' | wayline-ctl request
 
 - `v` is the protocol version, and `op` is one of the requests in `control.rs`.
 - Requests that change the configuration include the `revision` they are based on. If the configuration changed since then, the reply has the code `conflict`.
-- A failed request returns an English `error` and a stable `code`. Clients translate the code. `libs/policy/src/error.rs` lists all of them.
+- A failed request returns an English `error` and a stable `code`. Clients translate the code. `libs/policy/src/error.rs` lists the service codes. For an incompatible core, `unsupported_proxy` includes `conflicts` with a profile/node ID, core and field. A complete but invalid request on the private mobile stream gets an error reply. Truncated frames and transport failures end the session.
 - Replies never contain proxy credentials or subscription links, except when you check a link that you just entered.
+- The service keeps the HTTPS resolver URL with the dialers. A custom path, query, fragment or user information makes the URL private. A snapshot then returns `url_withheld: true` and an empty URL. A DNS edit can send `keep_url: true` with an empty URL to preserve it.
+- `managed_dns` means the backend can process DNS packets it captures on port 53. `native_dns` reports integration with the system resolver. TUN hosts currently report only the former; they do not install a system resolver.
