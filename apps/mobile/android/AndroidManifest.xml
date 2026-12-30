@@ -10,7 +10,8 @@
         </intent>
     </queries>
     <application android:name="dev.wayline.app.WayLineHost" android:allowBackup="false"
-        android:label="WayLine" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        android:label="WayLine" android:icon="@drawable/wayline"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

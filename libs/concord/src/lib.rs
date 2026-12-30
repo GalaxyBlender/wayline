@@ -31,14 +31,18 @@ static TRUST: LazyLock<Arc<TrustStore>> = LazyLock::new(|| {
     TrustStore::new(bundle, vec![])
 });
 
-struct Resolver;
+struct Resolver<F>(F);
 
 #[async_trait]
-impl HostResolver for Resolver {
+impl<F, Fut> HostResolver for Resolver<F>
+where
+    F: Fn(String) -> Fut + Send + Sync,
+    Fut: Future<Output = io::Result<Vec<std::net::IpAddr>>> + Send,
+{
     async fn lookup(&self, host: &str, _: IpVersion, _: Initiator) -> io::Result<LookupIps> {
-        let (v4, v6) = tokio::net::lookup_host((host, 0))
+        let (v4, v6) = (self.0)(host.to_owned())
             .await?
-            .map(|a| a.ip())
+            .into_iter()
             .partition(|ip| ip.is_ipv4());
         Ok(LookupIps { v4, v6 })
     }
@@ -71,6 +75,19 @@ pub struct Dialer {
 
 impl Dialer {
     pub fn open(options: &Map) -> Result<Self> {
+        Self::open_on(options, None, |host| async move {
+            Ok(tokio::net::lookup_host((host, 0))
+                .await?
+                .map(|a| a.ip())
+                .collect())
+        })
+    }
+
+    pub fn open_on<F, Fut>(options: &Map, interface: Option<Arc<str>>, lookup: F) -> Result<Self>
+    where
+        F: Fn(String) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = io::Result<Vec<std::net::IpAddr>>> + Send,
+    {
         let Ok(ProxyParse::Ok(def)) = parse_proxy(options, &Capabilities::full()) else {
             anyhow::bail!("Invalid Concord node");
         };
@@ -81,9 +98,12 @@ impl Dialer {
         let env = DialEnv {
             sockets: Arc::new(Sockets::new(Arc::new(NativePlatform::new()))),
             nodes: Arc::new(NoChains),
-            resolver: Arc::new(Resolver),
+            resolver: Arc::new(Resolver(lookup)),
             events: Arc::new(NullSink),
-            sock_opts: Default::default(),
+            sock_opts: concord_common::SockOpts {
+                interface,
+                ..Default::default()
+            },
             tcp_concurrent: false,
             ipv6: true,
             mesh: None,

@@ -87,12 +87,22 @@ In **Settings → General**, choose what happens at the next login:
 
 Turning off **Start at login** clears both settings and leaves current connections alone. Opening WayLine or starting routing manually doesn't switch either setting back on.
 
-On Windows and macOS, WayLine first needs your permission. It asks again after an update if this part of WayLine changed.
+### System TUN
+
+Stop routing, then choose **Settings → General → System TUN**. Linux defaults to native eBPF. Windows and macOS default to system TUN. The setting applies at the next start. The outbound core is a separate choice.
+
+**System TUN affects the whole computer, including other accounts.** It adds routes and can change system DNS. Use a trusted account and an [isolated virtual machine](development.md#system-tun) for initial checks. Avoid concurrent VPNs. More specific routes can bypass the tunnel, including routes to local networks. WayLine handles TCP and UDP; it does not forward general ICMP traffic.
+
+Starting system TUN requires a usable upstream DNS server and administrator permission. Windows prompts for the Wintun helper and macOS prompts for the utun helper. On Linux, authorization lets programs running under your UID use the packet socket until the user manager exits or an administrator stops the socket. After changing modes, check **Start at login** again. If the services differ, turn it on to authorize the selected mode and disable the old mode at future logins, then choose whether routing should start automatically.
+
+### Optional native capture on Windows and macOS
+
+Native capture requires a build with a signed driver or system extension.
 
 - **Windows** asks you to let the WayLine helper make changes to the computer.
 - **macOS** needs version 15 or later, and WayLine in the **Applications** folder. Allow WayLine in **System Settings → General → Login Items & Extensions**, and then allow it to add a proxy configuration. Routing starts by itself afterwards.
 
-If WayLine says that this version can't route connections, you have a [preview](../README.md#supported-systems) without this part.
+If the native component is unavailable, stop routing and select **System TUN**.
 
 ## Connections
 
@@ -107,11 +117,11 @@ For closed, failed, and blocked connections, open **Settings → Diagnostics →
 
 **Block** rules don't apply while routing is paused or stopped.
 
-The experimental Linux namespace TUN has only **Stop routing**. Stopping it removes the isolated applications’ default routes. Native Linux capture remains the default.
+TUN has only **Stop routing**. This closes the device and releases the tunnel routes and resolver settings. In the separate Linux namespace mode, isolated applications then lose their default routes.
 
 ## Localhost connections
 
-**Settings → General → Bypass localhost connections** is on by default and applies to all profiles. New connections to `127.0.0.0/8` and `::1` skip your rules and don't appear under **Connections**. Local network addresses such as `192.168.1.10` still use your rules.
+With native capture, **Settings → General → Bypass localhost connections** is on by default and applies to all profiles. New connections to `127.0.0.0/8` and `::1` skip your rules and don't appear under **Connections**. Local network addresses such as `192.168.1.10` still use your rules. System TUN always bypasses localhost.
 
 Turn it off to apply your rules to localhost. To check whether an address bypasses the rules, enter it in **Test routing**.
 
@@ -129,15 +139,19 @@ Choose a provider or enter your own HTTPS endpoint. Under **Advanced options**, 
 
 Applications that use their own encrypted DNS can hide the destination name from WayLine, so rules for domains may not match them.
 
-### Windows
+### System TUN and VPN
+
+WayLine configures virtual DNS servers on Windows, macOS, Android and iOS, and on Linux with systemd-resolved. On other Linux setups, the DNS settings apply only to queries routed through the device. `wayline-ctl summary` shows `native_dns` while routing is active. A shared system lookup can return a temporary address so WayLine can apply a domain rule when the application connects. The actual connection determines which app rule applies.
+
+### Native Windows capture
 
 Most Windows applications leave lookups to the system, which keeps using the system's DNS. The settings above cover only applications that send DNS queries themselves. Rules for domains work for both, but a proxy receives the IP address instead of the name for lookups by the system.
 
-### macOS
+### Native macOS capture
 
 These settings aren't available, and names are looked up with the system's DNS. Rules for domains match if the application passes the name to the system, as apps that use Apple's own network libraries do. A proxy that looks up domains then receives the name as well. Command-line tools often look names up first, so WayLine only sees the IP address.
 
-### Linux
+### Native Linux capture
 
 Some kernels don't support capturing lookups through systemd-resolved. `wayline-ctl summary` then shows `"native_dns":false` while routing is running. Start an application with `wayline-ctl launch <command>` to make its lookups use port 53 instead. This needs the `bubblewrap` package.
 
@@ -162,7 +176,7 @@ Click the WayLine icon to open the panel.
 | `wayline-ctl snapshot` | Also shows connections and the configuration |
 | `wayline-ctl start`, `stop` | Starts or stops routing |
 | `wayline-ctl autostart [off\|services\|routing]` | Shows or changes the login settings on Linux. `partial` means only some of the required services are enabled. |
-| `wayline-ctl pause`, `resume` | Pauses or resumes routing |
+| `wayline-ctl pause`, `resume` | Pauses or resumes native capture |
 | `wayline-ctl launch <command>` | Starts an application with [DNS on port 53](#dns) |
 | `wayline-ctl update` | [Installs the latest release](#update) |
 
@@ -176,6 +190,7 @@ The output is JSON. To send any other request, see the [control protocol](archit
   - macOS: `~/Library/Application Support/wayline/config.json`
 - **Service log on Linux:** `journalctl --user -u waylined`
 - **Capture log on Linux:** `journalctl -u "wayline-capture@$(id -u).service"`
+- **System TUN log on Linux:** `journalctl -u "wayline-tun@$(id -u).service"`
 
 ## Update
 
@@ -183,11 +198,11 @@ WayLine checks GitHub for a new version when it starts and once a day. A dot nex
 
 The update restarts WayLine and closes current connections. For a moment, new connections take their usual route. On Linux, your system asks for your password, and routing continues afterwards if it was on.
 
-To update by hand, install the new package, then restart the capture helper and the user service in this order:
+To update by hand, stop routing, install the new package, then restart any active native helper and the user service in this order:
 
 ```sh
 sudo pacman -U wayline-*-x86_64.pkg.tar.zst
-sudo systemctl restart "wayline-capture@$(id -u).service"
+sudo systemctl try-restart "wayline-capture@$(id -u).service"
 systemctl --user restart waylined.service
 ```
 
@@ -197,11 +212,11 @@ Then press the power button to start routing again. If you use the Omarchy widge
 
 ### Windows
 
-Uninstall WayLine in **Settings → Apps → Installed apps**. If you started routing before, Windows asks for permission to remove the driver as well.
+Stop routing and uninstall WayLine in **Settings → Apps → Installed apps**. Builds with the optional native driver ask for permission to remove it.
 
 ### macOS
 
-Move WayLine from **Applications** to the Trash. macOS asks for permission to remove its extension as well.
+Stop routing and move WayLine from **Applications** to the Trash. If the native extension is installed, macOS asks for permission to remove it.
 
 ### Linux
 
@@ -210,6 +225,7 @@ If you installed the Omarchy widget, remove it with `omarchy plugin remove dev.w
 ```sh
 systemctl --user disable --now wayline-routing.service waylined.service
 sudo systemctl disable --now "wayline-capture@$(id -u).service"
+sudo systemctl disable --now "wayline-tun@$(id -u).socket"
 sudo pacman -R wayline
 ```
 

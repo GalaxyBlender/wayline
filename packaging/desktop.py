@@ -3,10 +3,8 @@
 Run it on the system to build for. On Windows, WLBOX_NATIVE_LIB_DIR names the
 directory of wlbox.dll.
 
-An app that can route connections also needs signatures from Apple or
-Microsoft. Pass --sign and both profiles on macOS, or --driver on Windows,
-where --sign makes Windows show the publisher when it asks the user.
-Without them, the app can only edit proxies and rules.
+System TUN uses the bundled privileged helper. The optional native
+backends need --sign and both profiles on macOS, or --driver on Windows.
 """
 
 import argparse
@@ -35,8 +33,8 @@ Filename: "{app}\nsh\assets\bin\windows\wayline-windows-helper.exe"; Parameters:
 
 
 def build_programs(target, suffix, driver, certificate):
-    packages = ["-p", "wayline-service"]
-    names = ["waylined", "wayline-ctl"]
+    packages = ["-p", "wayline-service", "-p", "wayline-tun-helper"]
+    names = ["waylined", "wayline-ctl", "wayline-tun-helper"]
     environment = dict(os.environ)
     if target == "windows":
         # Without this, the programs need the Visual C++ Redistributable.
@@ -62,6 +60,7 @@ def build_programs(target, suffix, driver, certificate):
         shutil.copy2(ROOT / "target" / "release" / f"{name}{suffix}", programs)
     if target == "windows":
         shutil.copy2(Path(os.environ["WLBOX_NATIVE_LIB_DIR"]) / "wlbox.dll", programs)
+        shutil.copy2(ROOT / "LICENSE.wintun", licenses)
         if certificate:
             for name in names:
                 sign_program(programs / f"{name}{suffix}", certificate)

@@ -25,11 +25,14 @@ pub struct Server {
     pub traffic: Arc<Traffic>,
     session: String,
     capture: Capture,
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    tunnel: Option<(crate::egress::Lease, Arc<Ruleset>)>,
 }
 
 impl Server {
-    pub fn new(config: PathBuf, capture: Capture) -> Result<Self> {
+    pub fn new(config: PathBuf, mut capture: Capture) -> Result<Self> {
         let store = Store::open(config)?;
+        capture.choose(store.config.tun);
         store.config.validate()?;
         validate_apps(&capture, &store.config)?;
         let ruleset = Ruleset::open(&store.config, None)?;
@@ -44,6 +47,8 @@ impl Server {
             store,
             ruleset: Arc::new(RwLock::new(Arc::new(ruleset))),
             capture,
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            tunnel: None,
             traffic: Arc::default(),
             downloads: Downloads::default(),
         })
@@ -51,18 +56,70 @@ impl Server {
 
     pub async fn start(&mut self) -> Result<()> {
         validate_routing(&self.store.config)?;
-        self.capture
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if self.capture.system_tun() {
+            if self.capture.info().engine == "running" {
+                return Ok(());
+            }
+            self.stop().await?;
+            let link = crate::egress::Uplink::detect()
+                .map_err(|e| capture_failed(e, "Cannot select TUN uplink"))?;
+            let bound = Ruleset::open_on(&self.store.config, None, Some(link.name()))?;
+            let lease = link
+                .install()
+                .map_err(|e| capture_failed(e, "Cannot prepare TUN network"))?;
+            let previous = std::mem::replace(&mut *self.ruleset.write().unwrap(), Arc::new(bound));
+            self.tunnel = Some((lease, previous));
+        }
+        let result = self
+            .capture
             .start(
                 self.ruleset.clone(),
                 self.traffic.clone(),
                 self.store.config.bypass_loopback,
             )
             .await
-            .map_err(|error| capture_failed(error, "Could not start capture"))
+            .map_err(|error| capture_failed(error, "Could not start capture"));
+        if result.is_err() {
+            self.stop().await?;
+        }
+        result
     }
 
-    pub async fn stop(&mut self) {
-        self.capture.stop().await;
+    pub async fn stop(&mut self) -> Result<()> {
+        let result = self.capture.stop().await;
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Some((_lease, normal)) = self.tunnel.take() {
+            *self.ruleset.write().unwrap() = normal;
+        }
+        result.map_err(|e| capture_failed(e, "Could not confirm capture cleanup"))
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub async fn update_network(&mut self) {
+        if self.tunnel.is_none() {
+            return;
+        }
+        if self.capture.info().engine == "disconnected" {
+            if let Some((_lease, normal)) = self.tunnel.take() {
+                *self.ruleset.write().unwrap() = normal;
+            }
+            return;
+        }
+        let update = || -> Result<()> {
+            let link = crate::egress::Uplink::detect()?;
+            if link.refresh()? {
+                let next = Ruleset::open(&self.store.config, None)?;
+                *self.ruleset.write().unwrap() = Arc::new(next);
+            }
+            Ok(())
+        };
+        if let Err(error) = update() {
+            tracing::warn!(%error, "Stopping TUN: no safe uplink");
+            if let Err(error) = self.stop().await {
+                tracing::warn!(%error, "TUN cleanup failed");
+            }
+        }
     }
 
     pub(crate) fn tunnel_exit(&self) -> Result<tokio::sync::watch::Receiver<()>> {
@@ -95,11 +152,28 @@ impl Server {
             .checked_add(1)
             .context("Revision limit reached")?;
         next.validate()?;
+        if next.tun != self.store.config.tun {
+            if self.capture.selectable() && self.capture.info().engine == "disconnected" {
+                // A dead backend cannot be paused or resumed. Finish cleanup
+                // before preparing any dialers for the next backend.
+                self.stop().await?;
+            }
+            anyhow::ensure!(
+                self.capture.selectable() && self.capture.info().engine == "stopped",
+                "Stop capture before changing the desktop backend"
+            );
+        }
         validate_apps(&self.capture, &next)?;
         if matches!(self.capture.info().engine, "running" | "paused") {
             validate_routing(&next)?;
         }
         let ruleset = Ruleset::open(&next, Some(&current(&self.ruleset)))?;
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        let normal = self
+            .tunnel
+            .as_ref()
+            .map(|(_, previous)| Ruleset::open_on(&next, Some(previous), None))
+            .transpose()?;
         // A failed save must not allow any connection to bypass the current rules.
         self.store.persist(&next)?;
         let mut apply_error = None;
@@ -109,13 +183,18 @@ impl Server {
             match self.store.persist(&self.store.config) {
                 Ok(()) => return Err(error.context("Could not update loopback bypass")),
                 Err(rollback) => {
-                    self.capture.stop().await;
+                    self.stop().await?;
                     apply_error = Some(error.context(format!(
                         "Could not restore the previous settings ({rollback:#}); capture stopped"
                     )));
                 }
             }
         }
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let (Some((_, previous)), Some(normal)) = (&mut self.tunnel, normal) {
+            *previous = Arc::new(normal);
+        }
+        self.capture.choose(next.tun);
         *self.ruleset.write().expect("ruleset lock") = Arc::new(ruleset);
         self.store.config = next;
         self.downloads.configuration_changed();
@@ -128,6 +207,10 @@ impl Server {
     /// The configuration as clients see it.
     pub fn view(&self) -> Result<Value> {
         self.store.view(&self.downloads)
+    }
+
+    pub(crate) fn is_tunnel(&self) -> bool {
+        self.capture.info().backend == "tun"
     }
 
     pub fn summary(&self) -> Result<Value> {
@@ -144,6 +227,7 @@ impl Server {
             "helper_present": capture.helper_present,
             "helper_bundled": capture.helper_bundled,
             "capture_backend": capture.backend,
+            "capture_selectable": self.capture.selectable(),
             "app_rules": self.capture.app_rules,
             "managed_dns": capture.managed_dns,
             "native_dns": capture.native_dns,

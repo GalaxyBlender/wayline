@@ -13,6 +13,8 @@ use wayline_concord::tunnel::{self, Payload, Reply};
 use wayline_policy::Protocol;
 
 pub use wayline_concord::tunnel::{Device, TunDevice};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+pub(super) mod desktop;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -22,7 +24,10 @@ pub use linux::linux_owner;
 /// A host must return None for ambiguous or stale matches. Package identity
 /// includes the OS user and UID for isolation across Android profiles.
 pub enum Owner {
-    Process(u32),
+    Process {
+        pid: u32,
+        socket: Option<u64>,
+    },
     Package {
         uid: u32,
         name: String,
@@ -34,13 +39,13 @@ pub enum Owner {
 struct DatagramReply {
     reply: Reply,
     owner: Option<Owner>,
-    recheck: Option<(Arc<Lookup>, Query)>,
+    recheck: Option<(Arc<Lookup>, Query, Option<super::Process>)>,
 }
 
 impl Owner {
     fn identity(&self) -> Option<Identity> {
         match self {
-            Self::Process(pid) => Identity::read(*pid),
+            Self::Process { pid, .. } => Identity::read(*pid),
             Self::Package { uid, name } => Identity::package(*uid, name.clone()),
             #[cfg(target_os = "linux")]
             Self::LinuxSocket(socket) => Identity::read(socket.pid).filter(|_| socket.live()),
@@ -49,6 +54,7 @@ impl Owner {
 
     fn socket_id(&self) -> Option<u64> {
         match self {
+            Self::Process { socket, .. } => *socket,
             #[cfg(target_os = "linux")]
             Self::LinuxSocket(socket) => Some(socket.inode),
             _ => None,
@@ -66,10 +72,10 @@ impl Owner {
 
 impl ReplyTo for DatagramReply {
     async fn send(&self, packet: &[u8]) -> Result<()> {
-        if let Some((lookup, query)) = &self.recheck {
+        if let Some((lookup, query, key)) = &self.recheck {
             lookup
                 .clone()
-                .verify_package(*query, self.owner.as_ref())
+                .verify_owner(*query, self.owner.as_ref(), *key)
                 .await?;
         }
         anyhow::ensure!(
@@ -81,7 +87,9 @@ impl ReplyTo for DatagramReply {
 }
 
 pub(super) struct Worker {
-    pub task: tokio::task::JoinHandle<()>,
+    pub native_dns: bool,
+    pub stop: Option<tokio::sync::oneshot::Sender<()>>,
+    pub task: tokio::task::JoinHandle<Result<()>>,
     pub exit: watch::Receiver<()>,
 }
 
@@ -99,11 +107,18 @@ impl Worker {
         let (alive, exit) = watch::channel(());
         let task = tokio::spawn(async move {
             let _alive = alive;
-            if let Err(error) = pump.await {
+            let result = pump.await;
+            if let Err(error) = &result {
                 tracing::warn!(%error, "Packet capture stopped");
             }
+            result
         });
-        Ok(Self { task, exit })
+        Ok(Self {
+            task,
+            exit,
+            native_dns: cfg!(any(target_os = "android", target_os = "ios")),
+            stop: None,
+        })
     }
 }
 
@@ -112,13 +127,18 @@ type Resolve = dyn Fn(&[Query]) -> Vec<Option<Owner>> + Send + Sync;
 
 struct Lookup {
     limit: usize,
-    recheck_package: bool,
+    recheck_owner: bool,
     resolve: Box<Resolve>,
 }
 
 impl Lookup {
-    async fn verify_package(self: Arc<Self>, query: Query, previous: Option<&Owner>) -> Result<()> {
-        let current = self.identify(vec![query]).await?.pop().unwrap().1;
+    async fn verify_owner(
+        self: Arc<Self>,
+        query: Query,
+        previous: Option<&Owner>,
+        key: Option<super::Process>,
+    ) -> Result<()> {
+        let (identity, current) = self.identify(vec![query]).await?.pop().unwrap();
         match (previous, current) {
             (
                 Some(Owner::Package { uid, name }),
@@ -127,6 +147,13 @@ impl Lookup {
                     name: package,
                 }),
             ) if *uid == next && *name == package => Ok(()),
+            (
+                Some(Owner::Process { pid, socket }),
+                Some(Owner::Process {
+                    pid: next,
+                    socket: current,
+                }),
+            ) if *pid == next && *socket == current && identity.map(|i| i.key) == key => Ok(()),
             (None, None) => Ok(()),
             _ => bail!("UDP application changed"),
         }
@@ -160,7 +187,7 @@ impl super::Capture {
     ) -> Self {
         let lookup = Lookup {
             limit: 1,
-            recheck_package: true,
+            recheck_owner: true,
             resolve: Box::new(move |queries| {
                 queries
                     .iter()
@@ -259,6 +286,13 @@ async fn run(
                     None => (Some(Identity::device()), None),
                 };
                 let key = identity.as_ref().map(|i| i.key);
+                if key.is_some_and(|p| p.pid == std::process::id())
+                    && crate::egress::interface().is_some()
+                    && target.port() != 53
+                {
+                    session.reject();
+                    continue;
+                }
                 let captured = Captured {
                     target,
                     pid: key.map_or(0, |p| p.pid),
@@ -278,8 +312,8 @@ async fn run(
                                     owner: holder,
                                     recheck: owner
                                         .as_ref()
-                                        .filter(|o| o.recheck_package)
-                                        .map(|o| (o.clone(), (Protocol::Udp, source, target))),
+                                        .filter(|o| o.recheck_owner)
+                                        .map(|o| (o.clone(), (Protocol::Udp, source, target), key)),
                                 },
                             ))
                         })
@@ -307,7 +341,7 @@ mod tests {
         };
         let lookup = Arc::new(Lookup {
             limit: 1,
-            recheck_package: true,
+            recheck_owner: true,
             resolve: Box::new(move |_| vec![Some(owner(10123))]),
         });
         let query = (
@@ -318,18 +352,18 @@ mod tests {
         assert!(
             lookup
                 .clone()
-                .verify_package(query, Some(&owner(10123)))
+                .verify_owner(query, Some(&owner(10123)), None)
                 .await
                 .is_ok()
         );
         assert!(
             lookup
                 .clone()
-                .verify_package(query, Some(&owner(10124)))
+                .verify_owner(query, Some(&owner(10124)), None)
                 .await
                 .is_err()
         );
-        assert!(lookup.verify_package(query, None).await.is_err());
+        assert!(lookup.verify_owner(query, None, None).await.is_err());
     }
 
     #[tokio::test]

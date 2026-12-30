@@ -50,7 +50,13 @@ class WindowsTraffic(Traffic):
 
     def service(self, instance, *options):
         service = subprocess.Popen(
-            [self.bin_dir / "waylined.exe", "--instance", instance]
+            [
+                self.bin_dir / "waylined.exe",
+                "--instance",
+                instance,
+                "--capture",
+                "native",
+            ]
             + ["--config", self.directory / f"{instance}.json", *options]
         )
         self.stack.callback(terminate, service)

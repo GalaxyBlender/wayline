@@ -508,7 +508,7 @@ impl Scratch {
     fn service(&self) -> Service {
         Service(
             self.command(env!("CARGO_BIN_EXE_waylined"), "waylined")
-                .args(["--config", "config.json"])
+                .args(["--config", "config.json", "--capture", "native"])
                 .spawn()
                 .unwrap(),
         )

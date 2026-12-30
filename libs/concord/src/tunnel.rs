@@ -5,6 +5,10 @@ use std::{io, net::SocketAddr, sync::Arc};
 use tokio::sync::mpsc;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+pub use concord_platform::{
+    InterfaceInfo, NativePlatform, Platform, bind_to_interface, default_interface,
+    parse_resolv_conf,
+};
 pub use concord_tun::{Device, Prefix, TunDevice, TunOptions};
 
 pub struct Reply {

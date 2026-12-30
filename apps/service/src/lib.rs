@@ -4,7 +4,9 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 
 mod capture;
 mod control;
+mod dns_wire;
 mod downloads;
+mod egress;
 mod https;
 pub mod local;
 mod node;
@@ -21,6 +23,8 @@ pub use capture::Backend;
 pub use capture::Capture;
 pub use capture::tunnel;
 pub use control::{serve, serve_host};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use egress::set_host_dns;
 pub use server::Server;
 pub use updates::refresh_due;
 

@@ -58,7 +58,11 @@ pub struct Capture {
 
 enum Source {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
-    Native(Backend),
+    Desktop {
+        native: Backend,
+        tun: bool,
+        fixed: Option<bool>,
+    },
     Tunnel(tunnel::Start),
 }
 
@@ -69,10 +73,10 @@ enum Engine {
 }
 
 impl Engine {
-    async fn configure(&self, enabled: bool, bypass: bool) -> Result<()> {
+    async fn configure(&self, enabled: bool, _bypass: bool) -> Result<()> {
         match self {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            Self::Native(engine) => engine.configure(enabled, bypass).await,
+            Self::Native(engine) => engine.configure(enabled, _bypass).await,
             Self::Tunnel(_) => {
                 anyhow::ensure!(enabled, "Stop the host VPN to pause packet capture");
                 Ok(())
@@ -92,19 +96,34 @@ impl Engine {
         match self {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Native(engine) => engine.native_dns(),
-            Self::Tunnel(_) => false,
+            Self::Tunnel(worker) => worker.native_dns,
         }
     }
 
-    async fn stop(self) {
+    async fn stop(self) -> Result<()> {
         match self {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             Self::Native(engine) => engine.stop().await,
-            Self::Tunnel(worker) => {
+            Self::Tunnel(mut worker) => {
+                if let Some(stop) = worker.stop {
+                    let _ = stop.send(());
+                    if let Ok(result) =
+                        tokio::time::timeout(std::time::Duration::from_secs(6), &mut worker.task)
+                            .await
+                    {
+                        return result
+                            .context("TUN worker failed")?
+                            .context("TUN cleanup was not confirmed");
+                    }
+                    worker.task.abort();
+                    let _ = worker.task.await;
+                    anyhow::bail!("TUN helper did not acknowledge stop");
+                }
                 worker.task.abort();
                 let _ = worker.task.await;
             }
         }
+        Ok(())
     }
 }
 
@@ -139,11 +158,43 @@ pub struct CaptureInfo {
 }
 
 impl Capture {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub fn force_mode(mut self, mode: Option<bool>) -> Self {
+        if let Source::Desktop { fixed, .. } = &mut self.source {
+            *fixed = mode;
+        }
+        self
+    }
+
+    pub(crate) fn selectable(&self) -> bool {
+        match self.source {
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+            Source::Desktop { fixed, .. } => fixed.is_none(),
+            Source::Tunnel(_) => false,
+        }
+    }
+
+    pub(crate) fn choose(&mut self, _mode: Option<bool>) {
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Source::Desktop { tun, fixed, .. } = &mut self.source {
+            *tun = fixed.or(_mode).unwrap_or(!cfg!(target_os = "linux"));
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub(crate) fn system_tun(&self) -> bool {
+        matches!(self.source, Source::Desktop { tun: true, .. })
+    }
+
     /// Keeps its own state in the directory `runtime`.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn new(backend: Backend, runtime: PathBuf) -> Self {
         Self {
-            source: Source::Native(backend),
+            source: Source::Desktop {
+                native: backend,
+                tun: !cfg!(target_os = "linux"),
+                fixed: None,
+            },
             app_rules: true,
             running: None,
             aliases: runtime.join("dns-alias-next"),
@@ -155,7 +206,9 @@ impl Capture {
         let engine = running.map_or("stopped", Running::status);
         let (helper_present, helper_bundled, backend, managed_dns) = match &self.source {
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
-            Source::Native(native) => (
+            Source::Desktop { tun: true, .. } => (tunnel::desktop::present(), false, "tun", true),
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            Source::Desktop { native, .. } => (
                 native.present(),
                 native.bundled(),
                 Backend::NAME,
@@ -193,8 +246,12 @@ impl Capture {
         let running = Running {
             engine: match &self.source {
                 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                Source::Native(backend) => {
-                    Engine::Native(platform::Engine::start(backend, session.clone()).await?)
+                Source::Desktop { tun: true, .. } => Engine::Tunnel(
+                    tunnel::desktop::start(session.clone(), self.aliases.parent().unwrap()).await?,
+                ),
+                #[cfg(not(any(target_os = "android", target_os = "ios")))]
+                Source::Desktop { native, .. } => {
+                    Engine::Native(platform::Engine::start(native, session.clone()).await?)
                 }
                 Source::Tunnel(start) => {
                     Engine::Tunnel(tunnel::Worker::start(start(session.clone())?).await?)
@@ -224,11 +281,12 @@ impl Capture {
             .await
     }
 
-    pub async fn stop(&mut self) {
+    pub async fn stop(&mut self) -> Result<()> {
         if let Some(running) = self.running.take() {
             running.session.enabled.store(false, Relaxed);
-            running.engine.stop().await;
+            running.engine.stop().await?;
         }
+        Ok(())
     }
 }
 

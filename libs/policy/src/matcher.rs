@@ -210,6 +210,17 @@ impl Policy {
         self.needs_hostname("", None, host)
     }
 
+    /// The system resolver has no calling app. Preserve a name only when
+    /// some rule can distinguish it from a connection to the same IP.
+    pub fn matches_hostname(&self, host: &str) -> bool {
+        self.rules.iter().any(|rule| {
+            rule.targets.iter().any(|target| {
+                matches!(target, Target::Host(_) | Target::Set(_))
+                    && self.matches_target(target, Some(host), None)
+            })
+        })
+    }
+
     /// A lookup has no destination port or transport yet. Check whether a named
     /// rule can select a proxy that looks up domains for any possible connection, honoring earlier rules.
     pub fn needs_hostname(&self, process: &str, executable: Option<&str>, host: &str) -> bool {
@@ -273,6 +284,14 @@ impl Policy {
         }
     }
 
+    fn uses_address(&self, target: &Target) -> bool {
+        match target {
+            Target::Network(_) => true,
+            Target::Set(id) => !self.sets[id].networks.is_empty(),
+            _ => false,
+        }
+    }
+
     pub fn decide(&self, flow: &Flow<'_>) -> Decision {
         let process = normalize(flow.process);
         let executable = normalize(flow.executable.unwrap_or_default());
@@ -294,11 +313,7 @@ impl Policy {
                 return true;
             }
             if flow.address.is_none() && !needs_address {
-                needs_address = rule.targets.iter().any(|target| match target {
-                    Target::Network(_) => true,
-                    Target::Set(id) => !self.sets[id].networks.is_empty(),
-                    _ => false,
-                });
+                needs_address = rule.targets.iter().any(|target| self.uses_address(target));
             }
             false
         });
@@ -329,10 +344,10 @@ impl Policy {
                     && (rule.protocol == Protocol::Both || rule.protocol == flow.protocol)
                     && rule.missing_identity(flow.process, flow.executable.unwrap_or_default())
                     && rule.ports.iter().any(|range| range.contains(&flow.port))
-                    && rule
-                        .targets
-                        .iter()
-                        .any(|target| self.matches_target(target, host, flow.address))
+                    && rule.targets.iter().any(|target| {
+                        self.matches_target(target, host, flow.address)
+                            || (flow.address.is_none() && self.uses_address(target))
+                    })
             })
     }
 }

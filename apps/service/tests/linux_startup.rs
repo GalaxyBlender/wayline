@@ -23,6 +23,7 @@ impl Session {
         let dir = env::temp_dir().join(format!("wl-{}-{name}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         fs::create_dir(dir.join("wayline")).unwrap();
+        fs::set_permissions(dir.join("wayline"), fs::Permissions::from_mode(0o700)).unwrap();
         for (program, script) in [
             (
                 "systemctl",
@@ -60,6 +61,7 @@ exec ./systemctl "$@""#,
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_wayline-ctl"));
         cmd.current_dir(&self.0)
             .env("XDG_RUNTIME_DIR", &self.0)
+            .env("XDG_CONFIG_HOME", &self.0)
             .env("PATH", format!("{}:/usr/bin:/bin", self.0.display()));
         cmd
     }
@@ -100,6 +102,20 @@ fn login_changes_are_persistent_and_leave_live_routing_alone() {
     assert_eq!(mode(&["autostart", "off"]), "off");
     assert!(!session.calls().contains("disable --now"));
     assert!(!session.calls().contains("stop "));
+}
+
+#[test]
+fn offline_login_uses_the_saved_backend_and_can_always_be_disabled() {
+    let session = Session::new("tun-login");
+    let config = session.0.join("wayline/config.json");
+    fs::write(&config, r#"{"tun":true}"#).unwrap();
+    assert_eq!(session.run(&["autostart", "services"])["data"], "services");
+    let uid = fs::metadata(&session.0).unwrap().uid();
+    let unit = session.0.join(format!("wayline-tun@{uid}.socket"));
+    assert!(unit.is_file());
+    fs::write(config, "{").unwrap();
+    assert_eq!(session.run(&["autostart", "off"])["data"], "off");
+    assert!(!unit.exists());
 }
 
 #[test]
@@ -152,6 +168,10 @@ fn opening_then_starting_waits_for_both_services_without_enabling_them() {
         for (op, response) in [
             ("desktop_snapshot", json!({"ok":true})),
             ("start", json!({"ok":false,"code":"capture_missing"})),
+            (
+                "summary",
+                json!({"ok":true,"data":{"capture_backend":"linux"}}),
+            ),
             ("start", json!({"ok":false,"code":"capture_missing"})),
             ("start", json!({"ok":true,"data":{"engine":"running"}})),
         ] {

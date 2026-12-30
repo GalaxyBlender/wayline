@@ -1,0 +1,22 @@
+[package]
+name = "wayline-tun-helper"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tokio.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+tun-rs = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105", default-features = false, features = ["async_tokio"] }
+
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+concord-tun = { git = "https://github.com/concord-net/concord", rev = "fcd534e14290150415c52bff02509ad330499105" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_Pipes", "Win32_Storage_FileSystem", "Win32_NetworkManagement_IpHelper", "Win32_NetworkManagement_Ndis", "Win32_Networking_WinSock"] }
+
+[lints]
+workspace = true

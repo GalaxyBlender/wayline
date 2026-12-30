@@ -11,6 +11,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var control: Int32 = -1
     private var replies: DispatchSourceRead?
     private var generation = 0
+    private var pathObservation: NSKeyValueObservation?
 
     private func pair(_ kind: Int32) throws -> [Int32] {
         var fds: [Int32] = [-1, -1]
@@ -43,6 +44,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                     }
                 }
                 let settings = NEPacketTunnelNetworkSettings(tunnelRemoteAddress: "192.0.2.1")
+                wayline_refresh_dns()
+                let dns = NEDNSSettings(servers: ["10.73.0.2", "fd73::2"])
+                dns.matchDomains = [""]
+                settings.dnsSettings = dns
                 settings.mtu = 1500
                 let v4 = NEIPv4Settings(addresses: ["10.73.0.1"], subnetMasks: ["255.255.255.255"])
                 v4.includedRoutes = [.default()]
@@ -85,6 +90,12 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 source.setEventHandler { [weak self] in self?.receive(session) }
                 source.setCancelHandler { close(descriptor) }
                 self.replies = source
+                self.pathObservation = self.observe(\.defaultPath, options: [.new]) { [weak self] _, _ in
+                    self?.queue.async {
+                        guard self?.generation == session else { return }
+                        wayline_refresh_dns()
+                    }
+                }
                 source.resume()
                 self.read(session)
                 complete(nil)
@@ -140,6 +151,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     }
 
     private func finish() {
+        pathObservation = nil
         generation += 1
         if let replies { replies.cancel() }
         else if packets >= 0 { close(packets) }

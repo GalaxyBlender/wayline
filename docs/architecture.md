@@ -6,16 +6,18 @@
 desktop app ──┐
 bar widget  ──┼── wayline-ctl ── control socket ── waylined ── libbox or Concord ── proxies
 command line ─┘                                       │
-                                                   capture
+                                          native capture or system TUN
                                                       │
                             ┌─────────────────────────┼─────────────────────────┐
                           Linux                    Windows                    macOS
-                  wayline-linux-helper      driver, and              network extension
+native            wayline-linux-helper      driver and               network extension
                     and eBPF programs       wayline-windows-helper
+TUN                           wayline-tun-helper (TUN / Wintun / utun)
 ```
 
 - **`waylined`** runs as your user. It holds the configuration, decides the route of each connection, and relays it.
 - **Native desktop capture** uses a privileged helper or extension. It tells `waylined` which process opened a connection and where the connection was going. The helper never sees rules, proxies, or credentials. See [Capture](#capture).
+- **System TUN** uses a separate elevated process for the device, routes and DNS. `waylined` receives IP packets, identifies socket owners and runs the user-space stack. The selected outbound core is independent of capture mode.
 - **`wayline-ctl`** sends requests to `waylined`. The desktop app and the bar widget use it too.
 - **The desktop app** starts its own `waylined` on Windows and macOS and stops it when you quit. On Linux, `wayline-ctl open` asks systemd to start `waylined.service` if its socket is unavailable. `wayline-ctl start` can also request authorization to start `wayline-capture@<uid>.service` when capture is missing. Named instances never manage these services.
 - **[WayLine libbox](https://github.com/GalaxyBlender/wayline-libbox)** and **[Concord](https://github.com/concord-net/concord)** run in process. The active configuration can use both for different nodes.
@@ -26,6 +28,7 @@ command line ─┘                                       │
 | Path | Contents |
 | --- | --- |
 | `apps/service/` | `waylined` and `wayline-ctl` |
+| `apps/tun-helper/` | Desktop system TUN helper and packet framing |
 | `apps/mobile/` | VPN worker, Android service and iOS packet extension sources |
 | `libs/concord/` | Concord outbound adapter and packet stack |
 | `frontend/apps/mobile/`, `frontend/apps/shared/` | Mobile NSH entry point, shared control types and translations |
@@ -53,6 +56,7 @@ Inside `apps/service/src/`, each module uses only those below it:
 | `downloads`, `probe` | Download from links and test proxies |
 | `https`, `outbound` | HTTPS requests, and reading proxies from links and forms |
 | `upstream` | Prepares a revision's dialers and opens direct or proxied connections |
+| `dns_wire`, `egress` | DNS transport, physical network selection and outbound socket binding |
 | `node` | Compares provider settings and translates supported fields for Concord |
 
 Native desktop backends supply flows. `capture/tunnel.rs` accepts an IP device and an optional socket owner lookup. The host owns socket exclusion and route lifetime. Both paths use `process` for identity, `routing` for decisions, `tcp` and `udp` for relay, `dns` for lookups and `traffic` for accounting. `Policy` keeps the proxy IDs needed for remote DNS. Credentials stay with the service and dialers.
@@ -63,7 +67,21 @@ Native desktop capture covers one user. Other users of the computer keep their n
 
 When the service stops or loses its connection to capture, new connections take their normal route. **Block** rules stop working too, so don't use WayLine as a firewall.
 
-The service and capture check each other's version. If they differ, the service refuses to start capture with the code `capture_outdated`. If that part of WayLine isn't running, the code is `capture_missing`.
+The service and native capture check each other's version. If they differ, the service refuses to start capture with the code `capture_outdated`. If that part of WayLine isn't running, the code is `capture_missing`.
+
+### System TUN
+
+`Config.tun` selects system TUN (`true`), native capture (`false`) or the platform default (absent). Linux defaults to native capture, Windows and macOS to TUN. The service accepts changes only while stopped. `--capture native|tun` fixes the choice for one service. The mobile and namespace hosts supply their own packet devices.
+
+Before authorization, `waylined` selects the default uplink, finds upstream DNS and prepares both dialers with an interface binding. The same binding applies to direct TCP, UDP, DNS, probes and downloads. Every two seconds the service checks the uplink, refreshes DNS and rebuilds dialers if the interface changed. Losing a usable uplink or failing to prepare its dialers stops capture. The service restores the ordinary dialers after stop or startup failure.
+
+The helper creates a dual-stack device with MTU 1500, `10.73.0.1/30` and `fd73::1/126`. Four `/1` routes take priority over default routes. More specific routes, including loopback and many LANs, stay in effect. The helper accepts a `WLT1` handshake, then reports setup failure, success or success with system DNS. Each packet has a two-byte big-endian length. A zero-length request stops the helper; it acknowledges after cleanup. A broken channel also ends the device session.
+
+- **Linux:** `wayline-tun@<uid>.socket` authorizes the UID for the login session. The helper checks peer credentials and creates a nonpersistent `wayline0`. When systemd-resolved is available it registers link DNS and `~.`. The service correlates `/proc/net` socket inodes with accessible descriptors.
+- **Windows:** UAC launches the Wintun helper. Both processes check the peer PID on a local pipe. An uplink with forwarding or weak host send enabled is rejected. IP Helper supplies TCP and UDP owners. UDP exposes only the local endpoint and PID.
+- **macOS:** administrator approval launches the utun helper, which connects to a private Unix socket. Routes are add-only; SystemConfiguration holds temporary DNS settings. The service inspects accessible socket descriptors and compares their generation numbers on UDP replies.
+
+The tunnel can carry other users' traffic. An authorized UID can exchange raw IP packets with the helper. Only grant this access to a trusted account. An ambiguous owner cannot satisfy an app-specific rule; a flow fails if the missing identity could change its route.
 
 ### Linux
 
@@ -116,7 +134,9 @@ Most protocols other than SOCKS5, HTTP CONNECT, and Trojan can't signal the end 
 
 WayLine captures DNS over TCP and UDP on port 53. Where the kernel supports it, a hook on Unix sockets also covers lookups through systemd-resolved, without changing the system's resolver settings. `wayline-ctl summary` reports this as `native_dns`.
 
-Windows and macOS don't let WayLine answer for the system's resolver. Applications that use it get real addresses from the system's DNS, and WayLine only learns the names. Rules for domains match, but a proxy receives the IP address on Windows. On macOS, it receives the name if the application passed the name to the system. `managed_dns` tells whether the [DNS settings](user-guide.md#dns) have any effect: on Windows for applications that send queries to port 53 themselves, and not on macOS.
+The native Windows and macOS backends observe system lookups. A proxy receives the IP address on Windows. On macOS it receives the name if the application passed the name to the system.
+
+System TUN and mobile VPN hosts can advertise `10.73.0.2` and `fd73::2`. The OS can share lookups across applications, so these resolvers can issue device-wide temporary addresses for domain rules. The connection owner determines the route. Desktop service lookups for downloads, probes and Concord proxy servers use upstream DNS directly. System lookups for sing-box proxy servers also use upstream DNS to avoid asking a proxy to resolve itself. When a shared lookup returns real addresses, a connection can use an unambiguous, unexpired device record if it has no process-specific evidence. This hint never replaces the destination IP.
 
 **Temporary addresses.** When a rule might send a name to a proxy that looks up domains, WayLine answers the lookup with a temporary address. It recognizes the address when the application connects, and passes the original name to the proxy. A process shares these addresses with the workers it started from the same executable.
 
@@ -146,4 +166,5 @@ echo '{"v":1,"op":"summary"}' | wayline-ctl request
 - A failed request returns an English `error` and a stable `code`. Clients translate the code. `libs/policy/src/error.rs` lists the service codes. For an incompatible core, `unsupported_proxy` includes `conflicts` with a profile/node ID, core and field. A complete but invalid request on the private mobile stream gets an error reply. Truncated frames and transport failures end the session.
 - Replies never contain proxy credentials or subscription links, except when you check a link that you just entered.
 - The service keeps the HTTPS resolver URL with the dialers. A custom path, query, fragment or user information makes the URL private. A snapshot then returns `url_withheld: true` and an empty URL. A DNS edit can send `keep_url: true` with an empty URL to preserve it.
-- `managed_dns` means the backend can process DNS packets it captures on port 53. `native_dns` reports integration with the system resolver. TUN hosts currently report only the former; they do not install a system resolver.
+- `managed_dns` means the backend can process DNS packets it captures on port 53. `native_dns` reports active system resolver integration. The isolated Linux namespace supplies its own DNS.
+- `capture_backend` reports the effective mode; `capture_selectable` indicates whether the desktop can change it while stopped. Use `{"type":"capture_mode","tun":true}` in an `apply` request to select system TUN.

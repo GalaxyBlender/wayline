@@ -1,4 +1,6 @@
-use anyhow::{Context, Result, ensure};
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+use anyhow::ensure;
+use anyhow::{Context, Result};
 use std::{fs, io::Write, path::Path};
 
 #[cfg(all(unix, not(any(target_os = "android", target_os = "ios"))))]
@@ -8,6 +10,8 @@ mod platform;
 #[path = "local/windows.rs"]
 mod platform;
 
+#[cfg(windows)]
+pub(crate) use platform::packet_pipe;
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 pub use platform::{Listener, config_path, connect, runtime, shutdown};
 #[cfg(windows)]
@@ -23,9 +27,11 @@ pub fn create_private_file(path: &Path) -> std::io::Result<fs::File> {
         .open(path)
 }
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 #[derive(Clone, Copy)]
 pub struct Instance<'a>(Option<&'a str>);
 
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
 impl<'a> Instance<'a> {
     pub fn new(name: Option<&'a str>) -> Result<Self> {
         if let Some(name) = name {

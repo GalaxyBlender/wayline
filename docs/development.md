@@ -20,6 +20,18 @@ cargo test --workspace --locked
 
 If you change capture, routing, or DNS, also run the traffic check.
 
+### System TUN
+
+System TUN changes the machine's routing table. Use a disposable VM with its own network, local console and snapshot. Keep the host outside the experiment. A named WayLine instance isolates its configuration only. The namespace check below exercises a different path.
+
+1. Install the package built from this checkout inside the VM. On Linux verify that `/usr/lib/wayline/wayline-tun-helper`, `wayline-tun@.socket` and `wayline-tun@.service` are installed and `/dev/net/tun` exists. Windows and macOS need `wayline-tun-helper` beside `waylined`. Use a single active uplink with a reachable DNS server. Disable other VPNs and automatic routing for the first run.
+2. Record routes, DNS and interfaces. On Linux use `ip -4 route`, `ip -6 route` and `resolvectl status` where available. On Windows use `Get-NetRoute` and `Get-DnsClientServerAddress`; on macOS use `netstat -rn` and `scutil --dns`.
+3. In the stopped app select **Settings → General → System TUN**, then start routing and authorize the helper. For a manual service launch, `waylined --capture tun` fixes the choice for that process; `wayline-ctl start` requests capture. `wayline-ctl summary` should show `capture_backend: tun` and `engine: running`. Check the two `/1` routes per address family, the original default routes, and `native_dns` against the resolver configuration.
+4. Use two applications and controlled TCP, UDP and DNS endpoints. Check both address families, direct, blocked and proxied routes, both cores, proxy hostnames, subscription refresh and connection ownership. Confirm at the endpoints that the service's own traffic leaves via the uplink. Disconnect a proxy and check that its requests fail. Switch networks and check the new uplink or a stopped tunnel.
+5. Stop with the power button or `wayline-ctl stop`. Compare routes and DNS with the baseline. Repeat with authorization denied and with the user service interrupted. Check the helper has released the device each time. A listening Linux socket alone does not mean the device is running.
+
+**Recovery inside the VM:** use the local console. Stop routing, quit WayLine and turn off automatic routing. On Linux, `sudo systemctl stop "wayline-tun@$(id -u).socket" "wayline-tun@$(id -u).service"` also withdraws the current authorization. On Windows or macOS quit the bundled app to close its service channel. If settings persist, save diagnostics and revert the VM snapshot. Avoid deleting routes by prefix; another service may own them.
+
 ### Isolated Linux TUN
 
 Linux defaults to native eBPF. `waylined --tun-netns-pid PID` instead takes a resident process in a separate network namespace. The service needs permission to enter that namespace and configure a TUN there, access to `/dev/net/tun`, and `ip` on `PATH`. Keep the resident alive. Only application traffic in that namespace enters the device. The service rejects its own network namespace and a target with any interface besides `lo`. Set up the applications' resolver separately; a loopback stub from the service namespace is unreachable there.
@@ -72,7 +84,7 @@ target/debug/waylined --instance check --config /tmp/wayline-check/config.json
 target/debug/wayline-ctl --instance check summary
 ```
 
-To use it from the desktop app, set `WAYLINE_INSTANCE=check` and put the built `wayline-ctl` on `PATH`. On Linux, a named instance captures connections only if you pass `--helper` with the path of a helper's socket. On Windows and macOS, one instance per user can capture at a time.
+To use it from the desktop app, set `WAYLINE_INSTANCE=check` and put the built `wayline-ctl` on `PATH`. On Linux, a named instance needs `--helper` for native capture or a separately authorized socket for system TUN. A named instance can still affect the entire machine. Only run one system TUN at a time.
 
 To test the interface, run `nsh test App.tsx --target linux` from `frontend/apps/desktop` with the same variables, and pass the steps on standard input.
 
@@ -136,10 +148,11 @@ It needs a Python that allows such libraries, such as the one from Homebrew. It 
 
 ### The desktop app
 
-[Building the app](../README.md#build-from-source) on these systems puts the service inside. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder, a ZIP file, and an installer. It can't route connections, because that needs the [signatures](#signing) for the driver or the extension. Check that the app starts its service and that the service ends with it:
+[Building the app](../README.md#build-from-source) bundles the service and system TUN helper. The result is `WayLine.app` with an ad hoc signature, or a `WayLine` folder, a ZIP file, and an installer. The optional native driver and extension require [additional signatures](#signing). Check that the app starts its service and that the service ends with it:
 
 ```sh
-python3 tests/desktop.py .local/desktop
+python3 tests/desktop.py .local/release/macos
+# On Windows: python tests/desktop.py .local/release/windows
 ```
 
 `nsh run` doesn't start the service. Start `waylined` yourself and put `wayline-ctl` on `PATH`.

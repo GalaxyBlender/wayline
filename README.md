@@ -8,7 +8,7 @@ WayLine is a per-app proxy client. You choose which applications use a proxy, wh
 
 ## Why WayLine
 
-- **Native capture on Linux.** By default, WayLine uses eBPF and leaves your routes, DNS settings and system proxy alone. Developers can also use [TUN in an isolated application namespace](docs/development.md#isolated-linux-tun).
+- **Two capture modes.** Linux defaults to eBPF, which leaves your routes and DNS settings alone. Windows and macOS default to [system TUN](docs/user-guide.md#system-tun). TUN changes routing for the whole computer and can change system DNS.
 - **No setup in your applications.** Any application can use a proxy, including command-line tools and programs without proxy settings.
 - **A route for every app.** Send your browser through one proxy and Git through another, and leave everything else on a direct connection.
 
@@ -29,10 +29,10 @@ WayLine is a per-app proxy client. You choose which applications use a proxy, wh
 
 | System | Status |
 | --- | --- |
-| Arch Linux and distributions based on it, x86-64 | Supported. Tested on Linux 7.3 |
-| Windows 10 or later, x86-64 | Preview. You can edit profiles and test rules. The downloads can't route connections yet |
-| macOS 14 or later, Apple silicon and Intel | Preview, as on Windows |
-| Android 10+ and iOS 16+, ARM64 | [VPN clients in development](apps/mobile/README.md). Native builds and signing remain unverified |
+| Arch Linux and distributions based on it, x86-64 | Native capture tested on Linux 7.3. Optional system TUN awaits runtime validation |
+| Windows 10 or later, x86-64 | Preview. Wintun with administrator approval, awaiting runtime validation |
+| macOS 14 or later, Apple silicon and Intel | Preview. utun requires administrator approval. Apple silicon build verified; Intel build and runtime testing pending |
+| Android 10+ and iOS 16+, ARM64 | [VPN clients in development](apps/mobile/README.md). Android debug APK built; iOS build and signing pending. Both await device testing |
 
 ## Install
 
@@ -83,31 +83,30 @@ The [user guide](docs/user-guide.md) covers profiles, lists, DNS, and the comman
 
 ## Build from source
 
-You need stable [Rust](https://rustup.rs/), [Go](https://go.dev/) 1.26 or later, and [NSH](https://nsh.dev/) 0.11.0 or later. Start with a copy of the source:
+You need stable [Rust](https://rustup.rs/), [Go](https://go.dev/) 1.26 or later, and [NSH](https://nsh.dev/) 0.11.0 or later (0.11.1 for mobile). Start with a copy of the source:
 
 ```sh
 git clone https://github.com/GalaxyBlender/wayline.git
 cd wayline
 ```
 
+Run the matching [packaging script](scripts/) from the repository root on the build host listed below. It writes to `.local/release/<platform>/`. These scripts do not install WayLine, start routing, create tags, or publish releases.
+
 ### Linux
 
 Install the tools:
 
 ```sh
-sudo pacman -S --needed base-devel bpf-linker clang cmake go gtk4 libbpf rustup
+sudo pacman -S --needed base-devel bpf-linker clang cmake go gtk4 libbpf polkit rustup
 rustup default stable
 rustup toolchain install nightly --component rust-src
 ```
 
-Build the package and install it:
+Build the Arch x86-64 package as a regular user. Install it separately if needed:
 
 ```sh
-cargo build --workspace --exclude wayline-mobile --release --locked
-(cd libs/platform/linux/ebpf && cargo +nightly build --release --locked --target bpfel-unknown-none -Z build-std=core)
-(cd frontend/apps/desktop && nsh package --target linux --out ../../../.local/desktop-package)
-(cd packaging/arch && makepkg --syncdeps)
-sudo pacman -U packaging/arch/wayline-*-x86_64.pkg.tar.zst
+bash scripts/release-linux.sh
+sudo pacman -U .local/release/linux/wayline-*-x86_64.pkg.tar.zst
 ```
 
 Then open WayLine as described under [Install](#linux).
@@ -117,9 +116,10 @@ Then open WayLine as described under [Install](#linux).
 You also need Python 3, CMake and the Xcode command-line tools (`xcode-select --install`).
 
 ```sh
-python3 packaging/desktop.py --out .local/desktop
-open .local/desktop/WayLine.app
+bash scripts/release-macos.sh
 ```
+
+The script builds for the current Mac. `.local/release/macos/` contains the ad hoc signed `WayLine.app` and an unsigned `.pkg` installer for `/Applications`.
 
 ### Windows
 
@@ -127,12 +127,19 @@ You also need Python 3, the Visual Studio C++ Build Tools, CMake, NASM, LLVM and
 
 ```powershell
 $env:WLBOX_NATIVE_LIB_DIR = "C:\path\to\wlbox"
-python packaging/desktop.py --out .local/desktop
+.\scripts\release-windows.ps1
 ```
 
-The app and its installer are in `.local/desktop`.
+The app and `WayLine-setup.exe` are in `.local/release/windows/`.
 
-On macOS and Windows, routing also needs [signatures from Apple or Microsoft](docs/development.md#signing).
+These builds include `wayline-tun-helper`. Only the optional native driver or system extension needs [additional signing](docs/development.md#signing). For first use, follow the [isolated VM checklist](docs/development.md#system-tun). Windows packages include the [Wintun license](LICENSE.wintun).
+
+### Android and iOS
+
+See [mobile prerequisites](apps/mobile/README.md) for the SDKs and Rust targets. Both scripts build ARM64 device packages. Sign them before installing.
+
+- **Android (Linux x86-64):** `bash scripts/release-android.sh` produces `.local/release/android/WayLine-release-unsigned.apk` with uncompressed native libraries. For a locally installable debug APK, run `bash apps/mobile/build.sh android`.
+- **iOS (macOS):** `bash scripts/release-ios.sh` produces `.local/release/ios/WayLine-unsigned.ipa`. The app and packet tunnel extension each require a provisioning profile.
 
 ## Contributing
 

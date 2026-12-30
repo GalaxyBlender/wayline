@@ -8,7 +8,7 @@ WayLine 是一款分应用代理客户端。你可以决定哪些应用走代理
 
 ## 为什么选择 WayLine
 
-- **Linux 默认原生接管。** 使用 eBPF，不修改路由、DNS 设置或系统代理。开发者也可在[独立的应用网络命名空间](docs/development.md#isolated-linux-tun)中使用 TUN。
+- **两种接管模式。** Linux 默认使用 eBPF，不修改路由或 DNS 设置。Windows 和 macOS 默认使用[系统 TUN](docs/user-guide.md#system-tun)。系统 TUN 会修改整机路由，也可能修改系统 DNS，影响其他用户。
 - **应用无需任何设置。** 任何应用都可以走代理，包括命令行工具和没有代理选项的程序。
 - **每个应用单独选择出口。** 浏览器走一个代理，Git 走另一个，其他应用保持直连。
 
@@ -29,10 +29,10 @@ WayLine 是一款分应用代理客户端。你可以决定哪些应用走代理
 
 | 系统 | 状态 |
 | --- | --- |
-| Arch Linux 及其衍生发行版，x86-64 | 正式支持，在 Linux 7.3 上测试 |
-| Windows 10 及以上，x86-64 | 预览版，可以编辑配置和测试规则，下载的版本还不能分流连接 |
-| macOS 14 及以上，Apple 芯片和 Intel | 预览版，与 Windows 相同 |
-| Android 10 及以上、iOS 16 及以上，ARM64 | [VPN 客户端开发中](apps/mobile/README.md)，原生构建和签名尚未验证 |
+| Arch Linux 及其衍生发行版，x86-64 | 原生接管已在 Linux 7.3 上测试。可选的系统 TUN 待实测 |
+| Windows 10 及以上，x86-64 | 预览版，管理员授权后使用 Wintun，待实测 |
+| macOS 14 及以上，Apple 芯片和 Intel | 预览版，管理员授权后使用 utun。Apple 芯片版已通过构建验证，Intel 版待编译，均待实测 |
+| Android 10 及以上、iOS 16 及以上，ARM64 | [VPN 客户端开发中](apps/mobile/README.md)。Android 调试版 APK 已构建，iOS 待编译和签名，均待真机验证 |
 
 ## 安装
 
@@ -81,35 +81,36 @@ WayLine 会自动检查新版本。在**设置 → 更新**中点击**立即更�
 
 在**设置 → 出站内核**中选择默认内核，在**代理 → … → 出站内核**中单独指定节点。切换只影响新连接。代理失败时不会自动切换内核或改为直连。
 
+停止分流后可在**设置 → 常规 → 系统 TUN** 切换接管模式。首次验证请使用有本地控制台的隔离虚拟机，先记录路由和 DNS，再按[检查清单](docs/development.md#system-tun)确认启动、分流和退出恢复。Linux 切换模式后需重新确认开机启动设置。
+
 配置、列表、DNS 和命令行的用法见[用户指南](docs/user-guide.md)（英文）。
 
 ## 从源码构建
 
-需要稳定版 [Rust](https://rustup.rs/)、[Go](https://go.dev/) 1.26 及以上，以及 [NSH](https://nsh.dev/) 0.11.0 及以上。先下载源码：
+需要稳定版 [Rust](https://rustup.rs/)、[Go](https://go.dev/) 1.26 及以上，以及 [NSH](https://nsh.dev/) 0.11.0 及以上（移动端使用 0.11.1）。先下载源码：
 
 ```sh
 git clone https://github.com/GalaxyBlender/wayline.git
 cd wayline
 ```
 
+在对应的构建机上，从仓库根目录运行[打包脚本](scripts/)，产物保存在 `.local/release/<平台>/`。脚本只负责本地构建，不会安装 WayLine、启动分流、创建标签或发布新版本。
+
 ### Linux
 
 安装构建工具：
 
 ```sh
-sudo pacman -S --needed base-devel bpf-linker clang cmake go gtk4 libbpf rustup
+sudo pacman -S --needed base-devel bpf-linker clang cmake go gtk4 libbpf polkit rustup
 rustup default stable
 rustup toolchain install nightly --component rust-src
 ```
 
-构建并安装软件包：
+以普通用户身份构建 Arch x86-64 软件包。需要安装时再执行第二条命令：
 
 ```sh
-cargo build --workspace --exclude wayline-mobile --release --locked
-(cd libs/platform/linux/ebpf && cargo +nightly build --release --locked --target bpfel-unknown-none -Z build-std=core)
-(cd frontend/apps/desktop && nsh package --target linux --out ../../../.local/desktop-package)
-(cd packaging/arch && makepkg --syncdeps)
-sudo pacman -U packaging/arch/wayline-*-x86_64.pkg.tar.zst
+bash scripts/release-linux.sh
+sudo pacman -U .local/release/linux/wayline-*-x86_64.pkg.tar.zst
 ```
 
 然后按照[安装](#linux)一节打开 WayLine。
@@ -119,9 +120,10 @@ sudo pacman -U packaging/arch/wayline-*-x86_64.pkg.tar.zst
 还需要 Python 3、CMake 和 Xcode 命令行工具（`xcode-select --install`）。
 
 ```sh
-python3 packaging/desktop.py --out .local/desktop
-open .local/desktop/WayLine.app
+bash scripts/release-macos.sh
 ```
+
+脚本按当前 Mac 的架构构建。`.local/release/macos/` 中包含临时签名的 `WayLine.app` 和未签名的 `.pkg` 安装包，安装目标为 `/Applications`。
 
 ### Windows
 
@@ -129,12 +131,19 @@ open .local/desktop/WayLine.app
 
 ```powershell
 $env:WLBOX_NATIVE_LIB_DIR = "C:\path\to\wlbox"
-python packaging/desktop.py --out .local/desktop
+.\scripts\release-windows.ps1
 ```
 
-应用和安装程序在 `.local/desktop` 中。
+应用和安装程序 `WayLine-setup.exe` 在 `.local/release/windows/` 中。
 
-在 macOS 和 Windows 上分流，还需要 [Apple 或微软的签名](docs/development.md#signing)（英文）。
+构建产物包含 `wayline-tun-helper`。可选的 macOS 原生系统扩展和 Windows 原生驱动需要[额外签名](docs/development.md#signing)（英文）。Windows 包附带 [Wintun 许可](LICENSE.wintun)。
+
+### Android 和 iOS
+
+先按[移动端构建说明](apps/mobile/README.md)准备 SDK 和 Rust 编译目标。两个脚本都生成 ARM64 真机包，安装前需要签名。
+
+- **Android（Linux x86-64 构建）：** `bash scripts/release-android.sh` 生成 `.local/release/android/WayLine-release-unsigned.apk`，原生库保持未压缩。需要可直接安装的调试包时，运行 `bash apps/mobile/build.sh android`。
+- **iOS（macOS 构建）：** `bash scripts/release-ios.sh` 生成 `.local/release/ios/WayLine-unsigned.ipa`。应用和隧道扩展各需一份描述文件。
 
 ## 参与贡献
 

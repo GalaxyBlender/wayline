@@ -9,10 +9,57 @@ use wayline_service::{VERSION, local::Instance};
 const SERVICE: &str = "waylined.service";
 const ROUTING: &str = "wayline-routing.service";
 
-fn capture() -> String {
+fn capture(tun: bool) -> String {
     // SAFETY: geteuid takes no arguments and returns the effective UID.
     let uid = unsafe { libc::geteuid() };
-    format!("wayline-capture@{uid}.service")
+    if tun {
+        format!("wayline-tun@{uid}.socket")
+    } else {
+        format!("wayline-capture@{uid}.service")
+    }
+}
+
+async fn uses_tun(instance: Instance<'_>) -> Result<bool> {
+    let reply = send(instance, &json!({"v": VERSION, "op": "summary"})).await?;
+    let backend = reply["data"]["capture_backend"]
+        .as_str()
+        .context("Missing capture backend")?;
+    match backend {
+        "tun" => Ok(true),
+        "linux" => Ok(false),
+        _ => bail!("Unknown Linux capture backend: {backend}"),
+    }
+}
+
+fn offline(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<io::Error>().is_some_and(|e| {
+        matches!(
+            e.kind(),
+            io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+        )
+    })
+}
+
+async fn login_backend(instance: Instance<'_>) -> Result<bool> {
+    match uses_tun(instance).await {
+        Err(error) if offline(&error) => {
+            // At login the unit runs without a command-line override.
+            let path = wayline_service::local::config_path(instance)?;
+            let bytes = match std::fs::read(path) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+                Err(e) => return Err(e.into()),
+            };
+            #[derive(serde::Deserialize)]
+            struct Settings {
+                tun: Option<bool>,
+            }
+            Ok(serde_json::from_slice::<Settings>(&bytes)?
+                .tun
+                .unwrap_or(false))
+        }
+        result => result,
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -37,11 +84,11 @@ fn user(action: &str, unit: &str) -> Result<()> {
     Ok(())
 }
 
-fn privileged(args: &[&str]) -> Result<()> {
+fn privileged(args: &[&str], tun: bool) -> Result<()> {
     let status = Command::new("pkexec")
         .arg("/usr/bin/systemctl")
         .args(args)
-        .arg(capture())
+        .arg(capture(tun))
         .stdout(io::stderr())
         .status()
         .context("Run pkexec")?;
@@ -61,14 +108,7 @@ pub async fn activate(instance: Instance<'_>, op: &str, at_login: bool) -> Resul
     let mut deadline = Instant::now() + Duration::from_secs(20);
     loop {
         match send(instance, &request).await {
-            Err(error)
-                if error.downcast_ref::<io::Error>().is_some_and(|e| {
-                    matches!(
-                        e.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
-                    )
-                }) =>
-            {
+            Err(error) if offline(&error) => {
                 if !started_user {
                     user("start", SERVICE)?;
                     started_user = true;
@@ -79,7 +119,7 @@ pub async fn activate(instance: Instance<'_>, op: &str, at_login: bool) -> Resul
             }
             Ok(response) if op == "start" && response["code"] == "capture_missing" => {
                 if !started_capture {
-                    if let Err(error) = privileged(&["start"]) {
+                    if let Err(error) = privileged(&["start"], uses_tun(instance).await?) {
                         return failure(error, "capture_missing");
                     }
                     started_capture = true;
@@ -116,21 +156,28 @@ fn enabled(unit: &str, per_user: bool) -> Result<bool> {
 
 #[derive(PartialEq, Eq)]
 struct Login {
+    tun: bool,
     service: bool,
     capture: bool,
+    other_capture: bool,
     routing: bool,
 }
 
 impl Login {
-    fn read() -> Result<Self> {
+    fn read(tun: bool) -> Result<Self> {
         Ok(Self {
+            tun,
             service: enabled(SERVICE, true)?,
-            capture: enabled(&capture(), false)?,
+            capture: enabled(&capture(tun), false)?,
+            other_capture: enabled(&capture(!tun), false)?,
             routing: enabled(ROUTING, true)?,
         })
     }
 
     fn name(&self) -> &'static str {
+        if self.other_capture {
+            return "partial";
+        }
         match (self.service, self.capture, self.routing) {
             (false, false, false) => "off",
             (true, true, false) => "services",
@@ -141,12 +188,14 @@ impl Login {
 
     fn change(&self, mode: Mode) -> Result<Self> {
         let next = Self {
+            tun: self.tun,
             service: mode != Mode::Off,
             capture: mode != Mode::Off,
+            other_capture: false,
             routing: mode == Mode::Routing,
         };
-        // Change the user units first so cancelling the privileged action can
-        // be undone without another prompt. Never stop a running session.
+        // Never stop a running session. If switching authorization takes two
+        // prompts, retain the old authorization until the new one succeeds.
         let mut undo = Vec::new();
         let change = (|| {
             for (unit, before, after) in [
@@ -160,10 +209,13 @@ impl Login {
             }
             if self.capture != next.capture {
                 if next.capture {
-                    privileged(&["enable", "--now"])?;
+                    privileged(&["enable", "--now"], self.tun)?;
                 } else {
-                    privileged(&["disable"])?;
+                    privileged(&["disable"], self.tun)?;
                 }
+            }
+            if self.other_capture {
+                privileged(&["disable"], !self.tun)?;
             }
             Ok::<_, anyhow::Error>(())
         })();
@@ -171,16 +223,29 @@ impl Login {
             for (unit, before) in undo.into_iter().rev() {
                 user(if before { "enable" } else { "disable" }, unit)?;
             }
+            let actual = Self::read(self.tun)?;
+            if actual != *self {
+                bail!(
+                    "Login settings partially changed ({}): {error:#}",
+                    actual.name()
+                );
+            }
             return Err(error);
         }
-        let actual = Self::read()?;
+        let actual = Self::read(self.tun)?;
         ensure!(actual == next, "Login settings did not take effect");
         Ok(actual)
     }
 }
 
-pub fn autostart(mode: Option<Mode>) -> Result<()> {
-    let result = Login::read().and_then(|login| match mode {
+pub async fn autostart(instance: Instance<'_>, mode: Option<Mode>) -> Result<()> {
+    // Disabling both units must work even with a broken config or no daemon.
+    let backend = if mode == Some(Mode::Off) {
+        Ok(false)
+    } else {
+        login_backend(instance).await
+    };
+    let result = backend.and_then(Login::read).and_then(|login| match mode {
         Some(mode) => login.change(mode),
         None => Ok(login),
     });

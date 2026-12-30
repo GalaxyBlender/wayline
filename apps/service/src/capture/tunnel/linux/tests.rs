@@ -343,7 +343,7 @@ async fn round_trip(core: Core) -> anyhow::Result<()> {
         .find(|row| row.protocol == Protocol::Udp && row.decision.revision == 3)
         .unwrap();
     assert_eq!(udp.selection.unwrap().core, core);
-    server.stop().await;
+    server.stop().await?;
     stop.send(())?;
     application.join().unwrap();
     assert_eq!(server.summary()?["engine"], "stopped");

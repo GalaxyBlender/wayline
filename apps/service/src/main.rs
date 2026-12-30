@@ -8,6 +8,9 @@ use wayline_service::{Backend, Capture, Server, refresh_due, serve};
 #[derive(Parser)]
 #[command(about = "WayLine user service")]
 struct Args {
+    /// Override the saved desktop capture backend for this service.
+    #[arg(long, value_enum)]
+    capture: Option<Mode>,
     #[arg(long)]
     config: Option<PathBuf>,
     #[arg(long)]
@@ -17,7 +20,7 @@ struct Args {
     helper: Option<PathBuf>,
     /// Route an isolated, loopback-only network namespace identified by a resident PID.
     #[cfg(target_os = "linux")]
-    #[arg(long, conflicts_with = "helper")]
+    #[arg(long, conflicts_with_all = ["helper", "capture"])]
     tun_netns_pid: Option<u32>,
     /// The Mach service of the network extension
     #[cfg(target_os = "macos")]
@@ -28,6 +31,12 @@ struct Args {
     /// Stop when standard input closes, as it does when the parent ends.
     #[arg(long)]
     attached: bool,
+}
+
+#[derive(Clone, Copy, clap::ValueEnum)]
+enum Mode {
+    Native,
+    Tun,
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -47,21 +56,38 @@ async fn main() -> Result<()> {
         None => local::config_path(instance)?,
     };
     let runtime = local::runtime(instance)?;
+    let mode = args.capture.map(|m| matches!(m, Mode::Tun));
     #[cfg(target_os = "linux")]
     let capture = match args.tun_netns_pid {
         Some(pid) => Capture::linux_namespace(runtime, pid)?,
-        None => Capture::new(Backend::new(args.helper, args.instance.is_some()), runtime),
+        None => {
+            let mode = mode.or_else(|| args.helper.is_some().then_some(false));
+            Capture::new(Backend::new(args.helper, args.instance.is_some()), runtime)
+                .force_mode(mode)
+        }
     };
     #[cfg(target_os = "macos")]
-    let capture = Capture::new(Backend::new(args.extension)?, runtime);
+    let capture = {
+        let mode = mode.or_else(|| args.extension.is_some().then_some(false));
+        Capture::new(Backend::new(args.extension)?, runtime).force_mode(mode)
+    };
     #[cfg(windows)]
-    let capture = Capture::new(Backend::default(), runtime);
+    let capture = Capture::new(Backend::default(), runtime).force_mode(mode);
     let mut server = Server::new(config, capture)?;
     if args.start {
         server.start().await?;
     }
     let server = Arc::new(Mutex::new(server));
     let refresh = tokio::spawn(refresh_due(server.clone()));
+    let network = tokio::spawn({
+        let server = server.clone();
+        async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                server.lock().await.update_network().await;
+            }
+        }
+    });
     let shutdown = async {
         tokio::select! {
             result = local::shutdown() => result,
@@ -90,7 +116,8 @@ async fn main() -> Result<()> {
         }
     };
     refresh.abort();
-    server.lock().await.stop().await;
+    network.abort();
+    server.lock().await.stop().await?;
     result
 }
 

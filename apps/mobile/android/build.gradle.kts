@@ -6,6 +6,11 @@ plugins {
 android {
     namespace = "dev.wayline.app"
     compileSdk = 35
+    ndkVersion = "28.2.13676358"
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
     defaultConfig {
         applicationId = "dev.wayline.app"
         minSdk = 29
@@ -17,6 +22,7 @@ android {
     sourceSets["main"].apply {
         manifest.srcFile("AndroidManifest.xml")
         java.setSrcDirs(listOf("src"))
+        res.setSrcDirs(listOf("generated/res"))
         assets.setSrcDirs(listOf("generated/assets"))
         jniLibs.setSrcDirs(listOf("generated/jniLibs"))
     }

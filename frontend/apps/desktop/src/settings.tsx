@@ -1,4 +1,4 @@
-import { appInfo, Clipboard, Image, signal, Text, View } from "nsh";
+import { appInfo, Clipboard, effect, Image, signal, Text, View } from "nsh";
 import { Icon } from "nsh-icon";
 import {
   Activity, Check, ChevronRight, CircleArrowUp, Globe, GlobeLock, History as HistoryIcon, Languages,
@@ -92,7 +92,14 @@ function LoginSettings(props: { model: Model; class: string }) {
       pending.set(false);
     }
   };
-  void change();
+  let loaded: string | undefined;
+  effect(() => {
+    const backend = props.model.current()?.summary.capture_backend;
+    if (backend && loaded !== backend && !pending()) {
+      loaded = backend;
+      void change();
+    }
+  });
   return <>
     <View class={props.class}>
       <Mark icon={Power} tone="teal" />
@@ -129,6 +136,7 @@ export function Settings(props: { model: Model; updates: Updates; omarchy: boole
   const preferences = (key: "theme" | "language", value: string) =>
     void model.apply({ type: "preferences", theme: config()?.theme, language: config()?.language, [key]: value });
   const summary = () => model.current()?.summary;
+  const canChangeCapture = () => summary()?.engine === "stopped" || summary()?.engine === "disconnected";
   const themes = () => [
     { id: "system", title: t("system"), icon: Monitor }, { id: "light", title: t("light"), icon: Sun },
     { id: "dark", title: t("dark"), icon: Moon }, ...(props.omarchy ? [{ id: "omarchy", title: "Omarchy", icon: Palette }] : []),
@@ -166,6 +174,18 @@ export function Settings(props: { model: Model; updates: Updates; omarchy: boole
             ]} />
         </View>
         <If when={systemServices}><LoginSettings model={model} class={`${row} border-t border-border`} /></If>
+        <If when={summary()?.capture_selectable}>
+          <View class={`${row} border-t border-border`}>
+            <Mark icon={Waypoints} tone="teal" />
+            <View class="min-w-0 flex-1 gap-1">
+              <Text class="text-sm font-medium text-foreground">{t("systemTun")}</Text>
+              <Text class="text-xs text-muted-foreground">{t(canChangeCapture() ? "systemTunHelp" : "stopToChange")}</Text>
+            </View>
+            <Switch testID="system-tun" accessibilityLabel={t("systemTun")} checked={summary()?.capture_backend === "tun"}
+              disabled={!model.ready() || !canChangeCapture()}
+              onCheckedChange={({ checked }) => void model.apply({ type: "capture_mode", tun: checked })} />
+          </View>
+        </If>
         <View class={`${row} border-t border-border`}>
           <Mark icon={Server} tone="blue" />
           <Text class="flex-1 text-sm font-medium text-foreground">{t("outboundCore")}</Text>
@@ -192,8 +212,8 @@ export function Settings(props: { model: Model; updates: Updates; omarchy: boole
             <Text class="text-sm font-medium text-foreground">{t("bypassLoopback")}</Text>
             <Text class="text-xs text-muted-foreground">{t("bypassLoopbackHelp")}</Text>
           </View>
-          <Switch checked={config()?.bypass_loopback ?? false} accessibilityLabel={t("bypassLoopback")}
-            disabled={!model.ready()} onCheckedChange={({ checked }) =>
+          <Switch checked={summary()?.capture_backend === "tun" || (config()?.bypass_loopback ?? false)} accessibilityLabel={t("bypassLoopback")}
+            disabled={!model.ready() || summary()?.capture_backend === "tun"} onCheckedChange={({ checked }) =>
               void model.apply({ type: "bypass_loopback", enabled: checked })} />
         </View>
         <UpdatesRow model={model} updates={props.updates} class={`${row} flex-wrap border-t border-border`} />

@@ -107,6 +107,15 @@ fn uncertain_socket_ownership_only_stops_ambiguous_routes() {
     profile.rules[0].action = "direct".into();
     let policy = wayline_policy::Policy::compile(profile, &[], 2).unwrap();
     assert!(!policy.requires_identity(&facts, &policy.decide(&facts)));
+
+    profile.rules[0].target = "192.0.2.0/24".into();
+    profile.rules[0].action = "block".into();
+    let policy = wayline_policy::Policy::compile(profile, &[], 3).unwrap();
+    assert!(policy.requires_identity(&facts, &policy.decide(&facts)));
+    facts.address = Some("198.51.100.1".parse().unwrap());
+    assert!(!policy.requires_identity(&facts, &policy.decide(&facts)));
+    facts.address = Some("192.0.2.1".parse().unwrap());
+    assert!(policy.requires_identity(&facts, &policy.decide(&facts)));
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ members = [
     "apps/linux-helper",
     "apps/mobile",
     "apps/service",
+    "apps/tun-helper",
     "apps/windows-helper",
     "libs/platform/linux/abi",
     "libs/platform/windows/abi",

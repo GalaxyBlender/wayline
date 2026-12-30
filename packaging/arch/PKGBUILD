@@ -5,7 +5,7 @@ pkgdesc='Choose how each Linux app connects to the network'
 arch=('x86_64')
 url='https://github.com/GalaxyBlender/wayline'
 license=('GPL-3.0-or-later' 'MIT')
-depends=('curl' 'gtk4' 'libbpf' 'polkit' 'systemd')
+depends=('curl' 'gtk4' 'iproute2' 'libbpf' 'polkit' 'systemd')
 makedepends=('clang' 'cmake' 'go')
 optdepends=('bubblewrap: launch glibc applications with scoped DNS' 'webkitgtk-6.0: NSH builds linked with WebKitGTK')
 options=('!strip' '!debug')
@@ -19,6 +19,8 @@ package() {
   # The name before 0.9.1. Copies of the bar widget and scripts may still use it.
   ln -s wayline-ctl "$pkgdir/usr/bin/waylinectl"
   install -Dm755 "$project/target/release/wayline-linux-helper" "$pkgdir/usr/lib/wayline/wayline-linux-helper"
+  install -Dm755 "$project/target/release/wayline-tun-helper" "$pkgdir/usr/lib/wayline/wayline-tun-helper"
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" "$project"/integrations/systemd/wayline-tun@.{service,socket}
   install -Dm644 "$project/libs/platform/linux/ebpf/target/bpfel-unknown-none/release/wayline-ebpf" "$pkgdir/usr/lib/wayline/wayline-ebpf"
   install -Dm755 "$desktop/WayLine" "$pkgdir/usr/lib/wayline/WayLine"
   cp -a "$desktop/nsh" "$pkgdir/usr/lib/wayline/"

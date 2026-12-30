@@ -145,6 +145,9 @@ fn bypass_loopback_by_default() -> bool {
 
 #[derive(Serialize, Deserialize, Clone)]
 pub struct Config {
+    /// None follows the desktop platform default. Mobile VPN hosts own this choice.
+    #[serde(default)]
+    pub tun: Option<bool>,
     /// None selects a compatible implementation per node.
     #[serde(default)]
     pub default_core: Option<Core>,
@@ -161,6 +164,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            tun: None,
             default_core: None,
             revision: 0,
             active: "main".into(),

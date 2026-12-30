@@ -92,7 +92,7 @@ async fn main() -> Result<()> {
                 args.instance.is_none(),
                 "Named instances have no login settings"
             );
-            return services::autostart(mode);
+            return services::autostart(instance, mode).await;
         }
         Command::Stop => json!({ "v": VERSION, "op": "stop" }),
         Command::Pause => json!({ "v": VERSION, "op": "pause" }),
@@ -123,7 +123,8 @@ async fn main() -> Result<()> {
 }
 
 async fn send(instance: Instance<'_>, request: &Value) -> Result<Value> {
-    let response: Value = timeout(Duration::from_secs(22), async {
+    let seconds = if request["op"] == "start" { 110 } else { 22 };
+    let response: Value = timeout(Duration::from_secs(seconds), async {
         let mut stream = BufReader::new(local::connect(instance).await?);
         wayline_service::write(stream.get_mut(), request).await?;
         wayline_service::read(&mut stream).await

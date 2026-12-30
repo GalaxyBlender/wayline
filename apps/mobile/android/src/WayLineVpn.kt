@@ -5,6 +5,9 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Intent
 import android.net.ConnectivityManager
+import android.net.Network
+import android.net.LinkProperties
+import android.os.Handler
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
@@ -14,6 +17,7 @@ import java.io.Closeable
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.net.InetSocketAddress
+import java.net.Inet6Address
 import kotlin.concurrent.thread
 
 /** The VPN service owns the worker even after the activity closes. */
@@ -22,6 +26,34 @@ class WayLineVpn : VpnService() {
         init { System.loadLibrary("wayline_vpn") }
     }
     private external fun run(directory: String, tun: Int, control: Int, owners: Int): Int
+    private external fun setDns(addresses: String)
+    private val connectivity by lazy { checkNotNull(getSystemService(ConnectivityManager::class.java)) }
+    private var underlying: Network? = null
+    private var watching = false
+    private fun updateDns(properties: LinkProperties?) {
+        setDns(properties?.dnsServers.orEmpty().mapNotNull { server ->
+            val ip = server.hostAddress?.substringBefore('%') ?: return@mapNotNull null
+            if (server is Inet6Address && server.scopeId > 0) "$ip%${server.scopeId}" else ip
+        }.joinToString(" "))
+    }
+    // Our UID is excluded, so the default network here is the physical uplink.
+    private val networks = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            if (!watching) return
+            underlying = network
+            updateDns(null)
+            setUnderlyingNetworks(arrayOf(network))
+        }
+        override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
+            if (watching && network == underlying) updateDns(properties)
+        }
+        override fun onLost(network: Network) {
+            if (!watching || network != underlying) return
+            underlying = null
+            updateDns(null)
+            setUnderlyingNetworks(null)
+        }
+    }
     private var worker: Thread? = null
     @Volatile private var control: Channel? = null
 
@@ -56,14 +88,19 @@ class WayLineVpn : VpnService() {
         }
         val opened = mutableListOf<ParcelFileDescriptor>()
         try {
+            underlying = connectivity.activeNetwork
+            updateDns(underlying?.let { connectivity.getLinkProperties(it) })
             val (client, server) = ParcelFileDescriptor.createSocketPair().also { opened.addAll(it) }
             val (queries, resolver) = ParcelFileDescriptor.createSocketPair().also { opened.addAll(it) }
             val tun = checkNotNull(Builder().setSession("WayLine").setMtu(1500)
                 .addAddress("10.73.0.1", 32).addAddress("fd73::1", 128)
                 .addRoute("0.0.0.0", 0).addRoute("::", 0)
+                .addDnsServer("10.73.0.2").addDnsServer("fd73::2")
                 // Both outbound cores, DNS, probes and updates run under our UID.
                 .addDisallowedApplication(packageName).establish())
             opened.add(tun)
+            connectivity.registerDefaultNetworkCallback(networks, Handler(mainLooper))
+            watching = true
             control = Channel(client)
             thread(name = "WayLine owners") { serveOwners(resolver) }
             worker = thread(name = "WayLine runtime") {
@@ -119,6 +156,10 @@ class WayLineVpn : VpnService() {
 
     override fun onRevoke() = stopSelf()
     override fun onDestroy() {
+        if (watching) {
+            watching = false
+            connectivity.unregisterNetworkCallback(networks)
+        }
         val old = control
         control = null
         try { old?.close() } catch (_: android.system.ErrnoException) {

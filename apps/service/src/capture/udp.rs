@@ -12,7 +12,7 @@ use std::{
     convert::Infallible,
     future::pending,
     hash::Hash,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::SocketAddr,
     sync::{Arc, atomic::Ordering::Relaxed},
     time::Duration,
 };
@@ -180,13 +180,7 @@ impl Peer {
             let session = upstream.open_udp(&target).await?;
             return Ok(Self::Proxied { session, target });
         }
-        let any: IpAddr = if destination.is_ipv4() {
-            Ipv4Addr::UNSPECIFIED.into()
-        } else {
-            Ipv6Addr::UNSPECIFIED.into()
-        };
-        let socket = UdpSocket::bind((any, 0)).await?;
-        socket.connect(destination).await?;
+        let socket = crate::egress::udp(destination).await?;
         Ok(Self::Direct(socket))
     }
 

@@ -159,8 +159,20 @@ fn pipe_address(instance: Instance<'_>, sid: &str) -> String {
     format!(r"\\.\pipe\dev.wayline.{}.{}", instance.directory(), sid)
 }
 
+pub(crate) fn packet_pipe(address: &str) -> Result<NamedPipeServer> {
+    // UAC may start the helper under a different administrator's account.
+    // Only this single-instance data pipe admits elevated administrators;
+    // both endpoints also verify the peer PID before exchanging packets.
+    let sid = user_sid()?;
+    let descriptor = descriptor(format!("O:{sid}D:P(A;;GA;;;{sid})(A;;GRGW;;;BA)\0"))?;
+    bind_pipe(address, descriptor, true)
+}
+
 fn create_pipe(address: &str, sid: &str, first: bool) -> Result<NamedPipeServer> {
-    let descriptor = user_descriptor(sid)?;
+    bind_pipe(address, user_descriptor(sid)?, first)
+}
+
+fn bind_pipe(address: &str, descriptor: LocalAllocation, first: bool) -> Result<NamedPipeServer> {
     let mut attributes = descriptor.attributes();
     // SAFETY: Tokio passes these attributes to CreateNamedPipeW synchronously. The
     // descriptor and its attributes outlive the call.
@@ -235,9 +247,11 @@ unsafe fn sid_text(sid: PSID) -> Result<String> {
 }
 
 fn user_descriptor(sid: &str) -> Result<LocalAllocation> {
-    let sddl = format!("O:{sid}D:P(A;;GA;;;{sid})\0")
-        .encode_utf16()
-        .collect::<Vec<_>>();
+    descriptor(format!("O:{sid}D:P(A;;GA;;;{sid})\0"))
+}
+
+fn descriptor(sddl: String) -> Result<LocalAllocation> {
+    let sddl = sddl.encode_utf16().collect::<Vec<_>>();
     let mut descriptor = null_mut();
     // SAFETY: The SDDL string is NUL terminated and descriptor is writable.
     if unsafe {

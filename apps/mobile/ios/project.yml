@@ -36,6 +36,7 @@ targets:
     platform: iOS
     sources:
       - PacketTunnelProvider.swift
+      - Resolver.c
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.wayline.app.tunnel

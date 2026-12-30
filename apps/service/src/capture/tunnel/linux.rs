@@ -32,7 +32,7 @@ impl crate::Capture {
         let net = PathBuf::from(format!("/proc/{pid}/net"));
         let owners = Lookup {
             limit: 32,
-            recheck_package: false,
+            recheck_owner: false,
             resolve: Box::new(move |queries| {
                 if resident() {
                     let owners = lookup(&net, queries);
@@ -191,7 +191,7 @@ fn socket_inode(
 
 // One snapshot per burst already queued by the IP stack. Never retain port
 // mappings across reads: an application can close and rebind between bursts.
-fn lookup(net: &Path, queries: &[Query]) -> Vec<Option<Owner>> {
+pub(super) fn lookup(net: &Path, queries: &[Query]) -> Vec<Option<Owner>> {
     let mut tables = HashMap::new();
     let links: Vec<_> = queries
         .iter()

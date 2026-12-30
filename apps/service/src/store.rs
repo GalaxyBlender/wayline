@@ -14,6 +14,9 @@ use wayline_policy::{
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Change {
+    CaptureMode {
+        tun: bool,
+    },
     DefaultCore {
         core: Option<Core>,
     },
@@ -239,6 +242,7 @@ impl Store {
     pub fn changed(&self, change: Change) -> Result<Config> {
         let mut next = self.config.clone();
         match change {
+            Change::CaptureMode { tun } => next.tun = Some(tun),
             Change::DefaultCore { core } => next.default_core = core,
             Change::ProxyCore { id, core } => {
                 let proxy = active(&mut next)?
@@ -484,6 +488,7 @@ impl Store {
                 "rules": profile.rules, "default_action": profile.default_action, "dns": dns },
             "profiles": profiles, "sources": sources, "language": config.language, "theme": config.theme,
             "bypass_loopback": config.bypass_loopback,
+            "tun": config.tun,
             "default_core": config.default_core,
         }))
     }

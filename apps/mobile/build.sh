@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Build an ARM64 Android debug APK or an unsigned iOS device app.
+# Build an ARM64 Android APK or an unsigned iOS device app.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 platform=${1:-}
 out="$PWD/apps/mobile/$platform/generated"
 case "$platform" in
   android)
+    case "${2:-debug}" in
+      debug) task=assembleDebug ;;
+      release) task=assembleRelease ;;
+      *) echo "Expected android debug or android release" >&2; exit 2 ;;
+    esac
     digest=9102f125ad1effbe613f8ba07bb566d066819c179c7f1775907211337ca4e2c8
     runtime=nsh.aar
     target=aarch64-linux-android
@@ -39,7 +44,7 @@ CMAKE
     fi
     echo "a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505  $WAYLINE_IOS_CA_BUNDLE" | shasum -a 256 -c -
     ;;
-  *) echo "Usage: bash apps/mobile/build.sh android|ios" >&2; exit 2 ;;
+  *) echo "Usage: bash apps/mobile/build.sh android [debug|release] | ios" >&2; exit 2 ;;
 esac
 
 archive="$out/nsh-embed-$platform-0.11.1.zip"
@@ -63,14 +68,29 @@ nsh build frontend/apps/mobile --release --out "$assets/nsh"
 mkdir -p "$assets/nsh/licenses"
 cp LICENSE LICENSE.sing-box LICENSE.concord-notices frontend/apps/desktop/LICENSE.nsh "$assets/nsh/licenses/"
 
+if [[ $platform == android ]]; then
+  # Go on Android supports c-shared. Build the exact libbox checkout
+  # selected by Cargo and ship it alongside the JNI bridge.
+  native=$(cargo metadata --locked --format-version 1 --filter-platform "$target" | python3 -c '
+import json, pathlib, sys
+manifest, = [p["manifest_path"] for p in json.load(sys.stdin)["packages"] if p["name"] == "libbox-sys"]
+print(pathlib.Path(manifest).parents[1] / "native")')
+  export WLBOX_NATIVE_LIB_DIR="$out/jniLibs/arm64-v8a"
+  mkdir -p "$WLBOX_NATIVE_LIB_DIR" "$out/res/drawable-nodpi"
+  cp frontend/apps/desktop/wayline.png "$out/res/drawable-nodpi/"
+  CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC="$CC_aarch64_linux_android" \
+    go -C "$native" build -buildmode=c-shared -trimpath -tags "$(<"$native/BUILD_TAGS")" \
+      -ldflags "$(<"$native/LDFLAGS") -extldflags=-Wl,-soname,libwlbox.so,-z,max-page-size=16384" \
+      -o "$WLBOX_NATIVE_LIB_DIR/libwlbox.so" ./cabi
+fi
 cargo build --lib --locked -p wayline-mobile --target "$target" --release
 library="$PWD/target/$target/release/libwayline_mobile.a"
 if [[ $platform == android ]]; then
-  mkdir -p "$out/jniLibs/arm64-v8a"
   "$CXX_aarch64_linux_android" -shared -static-libstdc++ -fPIC -Wl,--no-undefined -Wl,-z,max-page-size=16384 \
-    apps/mobile/android/bridge.cpp "$library" -llog -ldl -lm -landroid -lz \
+    -Wl,--exclude-libs,ALL,--gc-sections -Wl,-soname,libwayline_vpn.so \
+    apps/mobile/android/bridge.cpp "$library" -L"$WLBOX_NATIVE_LIB_DIR" -lwlbox -llog -ldl -lm -landroid -lz \
     -o "$out/jniLibs/arm64-v8a/libwayline_vpn.so"
-  gradle -p apps/mobile/android assembleDebug
+  gradle -p apps/mobile/android "$task"
 else
   cp "$library" "$out"
   cd apps/mobile/ios

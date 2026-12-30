@@ -115,7 +115,7 @@ export function request<T>(op: string, fields: Record<string, unknown> = {}): Pr
   if (held) return Promise.reject(new RequestError("WayLine is being updated", "offline"));
   // The Linux helper may need interactive authorization, outside the control timeout.
   if (op === "start" && systemServices) return reply(run("wayline-ctl", ["start"], {}));
-  return reply(run("wayline-ctl", ["request"], { stdin: "pipe", timeoutMs: 23000 }), JSON.stringify({ v: 1, op, ...fields }));
+  return reply(run("wayline-ctl", ["request"], { stdin: "pipe", timeoutMs: op === "start" ? 115000 : 23000 }), JSON.stringify({ v: 1, op, ...fields }));
 }
 
 function reply<T>(child: ChildProcess, input?: string): Promise<T> {

@@ -94,7 +94,7 @@ jobs:
       - uses: native-shell/setup-nsh@v1
         with:
           version: ${{ env.NSH_VERSION }}
-      - run: cargo clippy -p wayline-service --all-targets --locked -- -D warnings
+      - run: cargo clippy -p wayline-service -p wayline-tun-helper --all-targets --locked -- -D warnings
       - run: cargo test -p wayline-service --locked
       - run: python3 tests/macos_capture.py target/debug
       # It needs a certificate from Apple to be part of the app.
@@ -168,7 +168,7 @@ jobs:
         run: |
           choco install nasm -y --no-progress
           "$env:ProgramFiles\NASM" >> $env:GITHUB_PATH
-      - run: cargo clippy -p wayline-service -p wayline-windows-helper --all-targets --locked -- -D warnings
+      - run: cargo clippy -p wayline-service -p wayline-tun-helper -p wayline-windows-helper --all-targets --locked -- -D warnings
       - name: Test
         run: |
           $env:PATH = "$env:WLBOX_NATIVE_LIB_DIR;$env:PATH"

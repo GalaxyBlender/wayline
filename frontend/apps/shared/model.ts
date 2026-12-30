@@ -72,12 +72,15 @@ export type Source = Named & { format: string; report: Report; remote: Remote | 
 export type Summary = {
   engine: "running" | "paused" | "stopped" | "disconnected";
   capture_backend?: "linux" | "windows" | "macos" | "tun";
+  capture_selectable?: boolean;
   app_rules?: boolean;
   managed_dns?: boolean;
+  native_dns?: boolean;
   helper_present: boolean; helper_bundled?: boolean; pid: number; session?: string; revision: number; profiles: Named[]; profile: Named;
   traffic: { active_connections: number; active_proxied: number; proxy_bytes: number; uncorrelated: number };
 };
 export type Config = {
+  tun?: boolean | null;
   default_core: Core | null;
   revision: number; profiles: ProfileCard[];
   profile: Named & { proxies: Proxy[]; rules: Rule[]; default_action: string; dns: DnsSettings };

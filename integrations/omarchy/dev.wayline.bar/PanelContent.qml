@@ -26,9 +26,10 @@ PanelKeyCatcher {
   readonly property string engine: summary ? summary.engine : "offline"
   readonly property bool routing: engine === "running"
   readonly property bool live: engine === "running" || engine === "paused"
-  readonly property string toggleAction: routing ? "pause" : engine === "paused" ? "resume" : "start"
+  readonly property bool tunnel: summary !== null && summary.capture_backend === "tun"
+  readonly property string toggleAction: routing ? (tunnel ? "stop" : "pause") : engine === "paused" ? "resume" : "start"
   readonly property var profiles: summary ? summary.profiles : []
-  readonly property var actions: live ? ["stop", "desktop"] : ["desktop"]
+  readonly property var actions: live && !tunnel ? ["stop", "desktop"] : ["desktop"]
   readonly property color dim: Qt.darker(foreground, 1.55)
   readonly property real actionWidth: (width - Style.space(8) * (actions.length - 1)) / actions.length
 
@@ -276,7 +277,7 @@ PanelKeyCatcher {
         spacing: Style.space(8)
 
         ActionButton {
-          visible: panelContent.live
+          visible: panelContent.live && !panelContent.tunnel
           name: "stop"
           iconText: "󰓛"
           enabled: !panelContent.busy

@@ -15,7 +15,6 @@ use std::{
 };
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::TcpStream,
     time::timeout,
 };
 use wayline_concord as concord;
@@ -83,6 +82,7 @@ pub struct Ruleset {
     profile: String,
     proxies: HashMap<String, Upstream>,
     dialer: Option<(String, Dialer)>,
+    interface: Option<Arc<str>>,
 }
 
 pub type SharedRuleset = Arc<RwLock<Arc<Ruleset>>>;
@@ -95,6 +95,15 @@ impl Ruleset {
     /// Compiles the active profile and starts its proxies. `previous` lends
     /// its dialer when no proxy changed, which keeps multiplexed sessions.
     pub fn open(config: &Config, previous: Option<&Ruleset>) -> Result<Self> {
+        Self::open_on(config, previous, crate::egress::interface())
+    }
+
+    pub fn open_on(
+        config: &Config,
+        previous: Option<&Ruleset>,
+        interface: Option<Arc<str>>,
+    ) -> Result<Self> {
+        let previous = previous.filter(|rules| rules.interface == interface);
         let active = config.current()?;
         let policy = Policy::compile(active, &config.sources, config.revision)?;
         let mut proxies: HashMap<_, _> = active
@@ -134,6 +143,9 @@ impl Ruleset {
                         continue;
                     }
                     let mut options = options.clone();
+                    if let Some(name) = &interface {
+                        options.insert("bind_interface".into(), name.to_string().into());
+                    }
                     options.insert("tag".into(), tag.clone().into());
                     outbounds.push(options);
                 }
@@ -147,7 +159,19 @@ impl Ruleset {
                         } else {
                             let prepared =
                                 crate::node::concord_options(proxy, tag).and_then(|options| {
-                                    concord::Dialer::open(&options).map_err(|_| "options")
+                                    concord::Dialer::open_on(
+                                        &options,
+                                        interface.clone(),
+                                        |host| async move {
+                                            crate::dns_wire::lookup(&host, 0)
+                                                .await
+                                                .map(|addresses| {
+                                                    addresses.map(|addr| addr.ip()).collect()
+                                                })
+                                                .map_err(std::io::Error::other)
+                                        },
+                                    )
+                                    .map_err(|_| "options")
                                 });
                             match prepared {
                                 Ok(node) => Arc::new(node),
@@ -197,6 +221,7 @@ impl Ruleset {
                 (
                     tag.clone(),
                     Upstream {
+                        interface: interface.clone(),
                         proxy,
                         binding,
                         tag,
@@ -205,6 +230,7 @@ impl Ruleset {
             })
             .collect();
         Ok(Self {
+            interface,
             policy,
             dns_url: active.dns.url.clone(),
             profile: active.id.clone(),
@@ -216,6 +242,17 @@ impl Ruleset {
     /// A proxy of the active profile.
     pub fn proxy(&self, id: &str) -> Option<Upstream> {
         self.upstream(&self.profile, id)
+    }
+
+    pub fn is_system_resolved_server(&self, host: &str) -> bool {
+        self.proxies.values().any(|node| {
+            matches!(node.engine(), Some(Engine::SingBox(_)))
+                && node
+                    .proxy
+                    .host
+                    .trim_end_matches('.')
+                    .eq_ignore_ascii_case(host)
+        })
     }
 
     pub fn upstream(&self, profile: &str, id: &str) -> Option<Upstream> {
@@ -231,6 +268,7 @@ fn tag(profile: &str, proxy: &str) -> String {
 /// A proxy selected for a connection.
 #[derive(Clone)]
 pub struct Upstream {
+    interface: Option<Arc<str>>,
     proxy: Arc<Proxy>,
     tag: String,
     // Profile exports omit credentials. Such nodes have no active core.
@@ -298,6 +336,10 @@ impl Upstream {
     }
 
     fn dialer(&self) -> Result<&Engine> {
+        anyhow::ensure!(
+            self.interface == crate::egress::interface(),
+            "Outbound network changed"
+        );
         self.engine()
             .context("Proxy credentials are missing. Edit the proxy to add them")
     }
@@ -344,7 +386,7 @@ pub async fn connect(
     upstream: Option<&Upstream>,
 ) -> Result<Box<dyn Stream>> {
     let Some(upstream) = upstream else {
-        let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect(destination))
+        let stream = timeout(CONNECT_TIMEOUT, crate::egress::tcp(destination))
             .await
             .context("Connection setup timed out")??;
         return Ok(Box::new(stream));
@@ -379,22 +421,28 @@ pub async fn connect_host(
         return connect(SocketAddr::new(ip, port), None, upstream).await;
     }
     let Some(upstream) = upstream else {
-        let stream = timeout(CONNECT_TIMEOUT, TcpStream::connect((host, port)))
-            .await
-            .context("Connection setup timed out")??;
+        let stream = timeout(CONNECT_TIMEOUT, async {
+            let mut last = std::io::Error::other("No destination address");
+            for addr in crate::dns_wire::lookup(host, port).await? {
+                match crate::egress::tcp(addr).await {
+                    Ok(stream) => return Ok(stream),
+                    Err(error) => last = error,
+                }
+            }
+            Err(anyhow::Error::from(last))
+        })
+        .await
+        .context("Connection setup timed out")??;
         return Ok(Box::new(stream));
     };
     let proxy = upstream.proxy();
     if resolve == Resolve::ByProxy || proxy.remote_dns {
         return upstream.connect(&Address::domain(host, port)).await;
     }
-    let address = timeout(
-        Duration::from_secs(5),
-        tokio::net::lookup_host((host, port)),
-    )
-    .await
-    .context("Name lookup timed out")??
-    .next()
-    .context("Could not resolve the destination")?;
+    let address = timeout(Duration::from_secs(5), crate::dns_wire::lookup(host, port))
+        .await
+        .context("Name lookup timed out")??
+        .next()
+        .context("Could not resolve the destination")?;
     upstream.connect(&address.into()).await
 }

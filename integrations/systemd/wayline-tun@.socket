@@ -1,0 +1,16 @@
+[Unit]
+Description=WayLine system TUN authorization for UID %i
+DefaultDependencies=no
+BindsTo=user@%i.service
+After=user@%i.service
+Conflicts=shutdown.target
+Before=shutdown.target
+
+[Socket]
+ListenStream=/run/wayline-tun-%i.sock
+SocketMode=0600
+SocketUser=%i
+RemoveOnStop=yes
+
+[Install]
+WantedBy=user@%i.service

@@ -10,7 +10,7 @@
 
 The app uses the other files to update itself.
 
-**Only Linux can route connections so far.** On Windows and macOS, you can edit profiles and preview rules.
+**System TUN is experimental.** Windows and macOS select it by default. Linux defaults to native eBPF. Starting TUN requires administrator authorization and changes routes and DNS for the computer. Use an isolated VM for initial validation.
 
 **macOS:** the app isn't signed with an Apple developer account, so macOS blocks it the first time. Move WayLine to Applications, then run this in Terminal:
 

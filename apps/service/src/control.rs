@@ -251,7 +251,7 @@ async fn handle(shared: &SharedServer, request: Request) -> Result<Value> {
         }
         Request::Stop => {
             let mut server = shared.lock().await;
-            server.stop().await;
+            server.stop().await?;
             server.summary()
         }
         Request::Pause | Request::Resume => {
@@ -403,7 +403,15 @@ async fn handle(shared: &SharedServer, request: Request) -> Result<Value> {
                 .with_rule(rule, before.as_deref(), at_end, list)?;
             config.validate()?;
             let policy = Policy::compile(config.current()?, &config.sources, config.revision)?;
-            explain(&policy, &config, &process, &host, port, protocol)
+            explain(
+                &policy,
+                &config,
+                server.is_tunnel(),
+                &process,
+                &host,
+                port,
+                protocol,
+            )
         }
         Request::Explain {
             process,
@@ -415,6 +423,7 @@ async fn handle(shared: &SharedServer, request: Request) -> Result<Value> {
             explain(
                 &current(&server.ruleset).policy,
                 &server.store.config,
+                server.is_tunnel(),
                 &process,
                 &host,
                 port,
@@ -435,6 +444,7 @@ async fn handle(shared: &SharedServer, request: Request) -> Result<Value> {
 fn explain(
     policy: &Policy,
     config: &wayline_policy::Config,
+    tunnel: bool,
     process: &str,
     host: &str,
     port: u16,
@@ -476,7 +486,13 @@ fn explain(
     if decision.needs_address {
         result["requires_ip"] = true.into();
     }
-    if address.is_some_and(|ip| bypasses_loopback(config.bypass_loopback, ip, port)) {
+    if address.is_some_and(|ip| {
+        if tunnel {
+            ip.is_loopback()
+        } else {
+            bypasses_loopback(config.bypass_loopback, ip, port)
+        }
+    }) {
         result["bypassed_loopback"] = true.into();
     }
     Ok(result)

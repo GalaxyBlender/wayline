@@ -118,7 +118,7 @@ class MacTraffic(Traffic):
 
     def service(self, instance, *options):
         service = subprocess.Popen(
-            [self.bin_dir / "waylined", "--instance", instance]
+            [self.bin_dir / "waylined", "--instance", instance, "--capture", "native"]
             + ["--config", self.directory / f"{instance}.json"]
             + ["--extension", SERVICE, *options]
         )

@@ -1,6 +1,8 @@
 //! Answers the DNS queries of captured applications and remembers the results.
 
 use super::{Identity, Process, routing::Captured};
+use crate::dns_wire::{addresses, system, validate_response};
+pub use crate::dns_wire::{read_message, write_message};
 use anyhow::{Context, Result, ensure};
 use hickory_proto::{
     op::{Message, MessageType, OpCode, ResponseCode},
@@ -16,11 +18,6 @@ use std::{
     path::PathBuf,
     sync::{Arc, Mutex, RwLock},
     time::{Duration, Instant},
-};
-use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    net::{TcpStream, UdpSocket},
-    time::timeout,
 };
 use wayline_policy::{DnsEvidence, DnsMode, DnsSettings, Protocol};
 
@@ -168,10 +165,12 @@ impl Resolver {
         identity: Option<&Identity>,
         address: IpAddr,
     ) -> Option<(String, Arc<Origin>)> {
-        let instance = identity?.instance();
+        let instance = identity.map(Identity::instance);
         let cache = self.0.lock().expect("DNS cache");
         let alias = cache.aliases.get(&address)?;
-        (alias.expires > Instant::now() && alias.key.instance == instance)
+        (alias.expires > Instant::now()
+            && (Some(alias.key.instance) == instance
+                || alias.key.instance == Identity::device().key))
             .then(|| (alias.key.hostname.clone(), alias.origin.clone()))
     }
 
@@ -196,16 +195,19 @@ impl Resolver {
         address: IpAddr,
     ) -> (Option<String>, DnsEvidence) {
         let mut cache = self.0.lock().expect("DNS cache");
-        let Some(names) = process.and_then(|process| cache.names.get_mut(&(process, address)))
-        else {
-            return (None, DnsEvidence::Unknown);
-        };
-        names.retain(|item| item.expires > Instant::now());
-        match names.as_slice() {
-            [] => (None, DnsEvidence::Unknown),
-            [only] => (Some(only.name.clone()), only.source),
-            _ => (None, DnsEvidence::Ambiguous),
+        let now = Instant::now();
+        for key in process.into_iter().chain([Identity::device().key]) {
+            let Some(names) = cache.names.get_mut(&(key, address)) else {
+                continue;
+            };
+            names.retain(|item| item.expires > now);
+            match names.as_slice() {
+                [] => continue,
+                [only] => return (Some(only.name.clone()), only.source),
+                _ => return (None, DnsEvidence::Ambiguous),
+            }
         }
+        (None, DnsEvidence::Unknown)
     }
 
     pub async fn answer(
@@ -234,6 +236,14 @@ impl Resolver {
             .to_ascii()
             .trim_end_matches('.')
             .to_ascii_lowercase();
+        // The OS resolver multiplexes applications. A synthetic address
+        // carries the name only; policy still uses the actual flow owner.
+        let shared = crate::egress::virtual_dns(resolver);
+        let bootstrap = crate::egress::interface().is_some()
+            && (captured.pid == std::process::id()
+                || (shared && current(ruleset).is_system_resolved_server(&hostname)));
+        let device = Identity::device();
+        let identity = if shared { Some(&device) } else { identity };
         if identity.is_none() {
             let rules = current(ruleset);
             if !matches!(rules.policy.dns().mode, DnsMode::ProxyQuery)
@@ -248,9 +258,16 @@ impl Resolver {
                 .to_vec()?);
             }
         }
-        if question.query_class() == DNSClass::IN
+        if !bootstrap
+            && question.query_class() == DNSClass::IN
             && let Some(identity) = identity
-            && wants_alias(ruleset, identity, &hostname)
+            && (wants_alias(ruleset, identity, &hostname)
+                || (shared
+                    // HTTPS/SVCB address hints could bypass the temporary
+                    // address and lose the name before evaluating the rule.
+                    && matches!(question.query_type(), RecordType::A | RecordType::AAAA | RecordType::HTTPS | RecordType::SVCB)
+                    && current(ruleset).policy.matches_hostname(&hostname)
+                    && allows_delegation(current(ruleset).policy.dns(), &hostname)))
         {
             let mut reply = Message::new(query.metadata.id, MessageType::Response, OpCode::Query);
             reply.metadata.recursion_desired = query.metadata.recursion_desired;
@@ -285,7 +302,15 @@ impl Resolver {
             }
             return Ok(reply.to_vec()?);
         }
-        let response = lookup(ruleset, resolver, protocol, bytes, &query).await;
+        // An OS lookup of a sing-box server must not recurse into that
+        // proxy. Keep its real answers available to application rules.
+        let response = if bootstrap {
+            system(resolver, protocol, bytes, &query)
+                .await
+                .map(|packet| (packet, DnsEvidence::System))
+        } else {
+            lookup(ruleset, resolver, protocol, bytes, &query).await
+        };
         let Ok((packet, source)) = response else {
             let mut reply =
                 Message::error_msg(query.metadata.id, OpCode::Query, ResponseCode::ServFail);
@@ -369,47 +394,6 @@ impl Resolver {
             cache.remember(process, address, hostname, source, ttl);
         }
     }
-}
-
-fn addresses(query: &Message, reply: &Message) -> impl Iterator<Item = (IpAddr, u32)> {
-    let mut results = Vec::new();
-    if reply.metadata.truncation
-        || reply.metadata.response_code != ResponseCode::NoError
-        || query.queries.len() != 1
-    {
-        return results.into_iter();
-    }
-    let question = &query.queries[0];
-    let mut name = question.name().clone();
-    let mut ttl = 600;
-    for _ in 0..8 {
-        let Some(alias) = reply
-            .answers
-            .iter()
-            .find(|record| record.name == name && matches!(record.data, RData::CNAME(_)))
-        else {
-            break;
-        };
-        if let RData::CNAME(cname) = &alias.data {
-            ttl = ttl.min(alias.ttl);
-            name = cname.0.clone();
-        }
-    }
-    for record in &reply.answers {
-        if record.name != name
-            || record.dns_class != DNSClass::IN
-            || record.record_type() != question.query_type()
-        {
-            continue;
-        }
-        let address = match record.data {
-            RData::A(ip) => IpAddr::V4(ip.0),
-            RData::AAAA(ip) => IpAddr::V6(ip.0),
-            _ => continue,
-        };
-        results.push((address.to_canonical(), ttl.min(record.ttl)));
-    }
-    results.into_iter()
 }
 
 impl Cache {
@@ -626,39 +610,6 @@ async fn lookup(
         .map(|packet| (packet, DnsEvidence::ProxyQuery))
 }
 
-async fn system(
-    resolver: SocketAddr,
-    protocol: Protocol,
-    bytes: &[u8],
-    query: &Message,
-) -> Result<Vec<u8>> {
-    let packet = timeout(Duration::from_secs(3), async {
-        if protocol == Protocol::Tcp {
-            let mut upstream = TcpStream::connect(resolver).await?;
-            write_message(&mut upstream, bytes).await?;
-            return read_message(&mut upstream)
-                .await?
-                .context("DNS resolver closed the stream");
-        }
-        let bind = if resolver.is_ipv4() {
-            "0.0.0.0:0"
-        } else {
-            "[::]:0"
-        };
-        let socket = UdpSocket::bind(bind).await?;
-        socket.connect(resolver).await?;
-        socket.send(bytes).await?;
-        let mut reply = vec![0; 65535];
-        let len = socket.recv(&mut reply).await?;
-        reply.truncate(len);
-        Ok::<_, anyhow::Error>(reply)
-    })
-    .await
-    .context("System DNS timed out")??;
-    validate_response(query, &packet)?;
-    Ok(packet)
-}
-
 async fn doh(
     url: &str,
     upstream: Option<&Upstream>,
@@ -684,32 +635,4 @@ async fn doh(
     ensure!(status.is_success(), "DNS endpoint returned HTTP {status}");
     validate_response(query, &packet)?;
     Ok(packet)
-}
-
-fn validate_response(query: &Message, bytes: &[u8]) -> Result<()> {
-    let reply = Message::from_vec(bytes)?;
-    ensure!(
-        reply.metadata.message_type == MessageType::Response
-            && reply.metadata.id == query.metadata.id
-            && reply.queries == query.queries,
-        "DNS reply does not match the query"
-    );
-    Ok(())
-}
-
-pub async fn read_message(reader: &mut (impl AsyncRead + Unpin)) -> Result<Option<Vec<u8>>> {
-    let mut length = [0; 2];
-    if reader.read(&mut length[..1]).await? == 0 {
-        return Ok(None);
-    }
-    reader.read_exact(&mut length[1..]).await?;
-    let mut packet = vec![0; usize::from(u16::from_be_bytes(length))];
-    reader.read_exact(&mut packet).await?;
-    Ok(Some(packet))
-}
-
-pub async fn write_message(writer: &mut (impl AsyncWrite + Unpin), packet: &[u8]) -> Result<()> {
-    writer.write_u16(u16::try_from(packet.len())?).await?;
-    writer.write_all(packet).await?;
-    Ok(())
 }

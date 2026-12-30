@@ -3,7 +3,7 @@ import { installDriver, obstacles, type Failure, type Summary } from "./client";
 
 /** Whether this copy of the app has no way to route connections. */
 export function captureUnavailable(summary?: Summary) {
-  return summary !== undefined && summary.capture_backend !== "linux" && !summary.helper_present && !summary.helper_bundled;
+  return summary !== undefined && summary.capture_backend !== "linux" && summary.capture_backend !== "tun" && !summary.helper_present && !summary.helper_bundled;
 }
 
 /**

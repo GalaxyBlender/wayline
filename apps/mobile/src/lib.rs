@@ -147,8 +147,18 @@ async fn run(dir: &Path, packet: OwnedFd, control: OwnedFd, owners: Option<Owned
         _ = failure.changed() => Err(anyhow::anyhow!("Owner channel failed")),
     };
     refresh.abort();
-    shared.lock().await.stop().await;
+    shared.lock().await.stop().await?;
     result
+}
+
+/// # Safety
+/// `servers` points to a NUL-terminated list of numeric DNS addresses for this call.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wayline_set_dns(servers: *const c_char) {
+    // SAFETY: the caller retains the terminated string through this call.
+    let addresses = unsafe { CStr::from_ptr(servers) };
+    wayline_service::set_host_dns(addresses.to_str().unwrap_or_default());
 }
 
 /// Runs on a dedicated host thread until the private control stream closes.
