@@ -34,7 +34,7 @@ System TUN changes the machine's routing table. Use a disposable VM with its own
 
 ### Isolated Linux TUN
 
-Linux defaults to native eBPF. `waylined --tun-netns-pid PID` instead takes a resident process in a separate network namespace. The service needs permission to enter that namespace and configure a TUN there, access to `/dev/net/tun`, and `ip` on `PATH`. Keep the resident alive. Only application traffic in that namespace enters the device. The service rejects its own network namespace and a target with any interface besides `lo`. Set up the applications' resolver separately; a loopback stub from the service namespace is unreachable there.
+Namespace capture is a [test fixture](../apps/service/src/capture/tunnel/linux/tests/namespace.rs). Only the library test executable can create it. The installed `waylined` always uses the system helper for TUN. Use the [VM checklist](#system-tun) to verify the helper, system routing and DNS.
 
 The test below checks for separate user, mount and network namespaces and an empty loopback-only network before creating a second, application-only network. It exercises both outbound cores against a local SOCKS peer. It never changes host routes, DNS or system proxies. Run the parent test directly, without setting `WAYLINE_PARENT_NAMESPACES`:
 
@@ -44,10 +44,10 @@ cargo test --locked -p wayline-service --lib isolated_tun -- --ignored --nocaptu
 
 The test swaps both cores during a live TCP connection, rebinds a UDP port, sends a late response on the previous association, checks an IPv6 DNS reply and verifies device removal. For a separate measurement of Linux ownership lookups, `cargo test --locked -p wayline-service --lib owner_burst -- --ignored --nocapture` uses eight local sockets and 32 queries. It does not create a TUN device or measure proxy throughput.
 
-For a paired SOCKS5 comparison on Linux, use Python 3.12+, `unshare` with `--map-current-user --keep-caps`, `ip` and `/dev/net/tun`. Run as your regular user. The [comparison](../tests/tun_compare.py) creates private user, mount and network namespaces, checks the interfaces and creates a second network for the application. It fails if the requested core, target address, payload or device cleanup is wrong. Each line of stdout records one trial; isolation diagnostics go to stderr.
+For a paired SOCKS5 comparison on Linux, use Python 3.12+, `unshare` with `--map-current-user --keep-caps`, `ip` and `/dev/net/tun`. Run as your regular user. The [comparison](../tests/tun_compare.py) builds the service library test executable with release optimizations before entering private user, mount and network namespaces. It checks the interfaces, creates a second network for the application and runs only `comparison_service` for each trial. It fails if the requested core, target address, payload or device cleanup is wrong. Each line of stdout records one trial; isolation diagnostics go to stderr.
 
 ```sh
-cargo build --release --locked -p wayline-service
+mkdir -p .local
 python tests/tun_compare.py --rounds 10 --mib 512 > .local/tun-socks.jsonl
 ```
 

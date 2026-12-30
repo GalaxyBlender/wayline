@@ -1,4 +1,6 @@
-use crate::{Capture, Server, outbound::parse_one};
+mod namespace;
+
+use crate::{Server, local, outbound::parse_one};
 use std::{fs, process::Command, thread, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -101,6 +103,33 @@ fn namespaces() -> String {
         .join(" ")
 }
 
+/// One trial of tests/tun_compare.py. Never select a desktop backend here.
+#[tokio::test]
+#[ignore = "started by tests/tun_compare.py inside disposable namespaces"]
+async fn comparison_service() -> anyhow::Result<()> {
+    let Ok(pid) = std::env::var("WAYLINE_TEST_APP_PID") else {
+        return Ok(());
+    };
+    let instance = local::Instance::new(Some("bench"))?;
+    let runtime = local::runtime(instance)?;
+    let capture = namespace::capture(runtime.clone(), pid.parse()?)?;
+    let mut listener = local::Listener::bind(instance)?;
+    let server = Server::new(runtime.join("config.json"), capture)?;
+    let server = std::sync::Arc::new(tokio::sync::Mutex::new(server));
+    let (closed, mut eof) = tokio::sync::oneshot::channel();
+    thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        let _ = closed.send(());
+    });
+    eprintln!("comparison service ready");
+    loop {
+        tokio::select! {
+            _ = &mut eof => return server.lock().await.stop().await,
+            stream = listener.accept() => crate::serve(stream?, server.clone()).await?,
+        }
+    }
+}
+
 // Always spawn a fresh child. The child refuses to touch a link if even one
 // namespace is shared, or if it sees anything besides an empty loopback.
 #[test]
@@ -183,7 +212,7 @@ async fn round_trip(core: Core) -> anyhow::Result<()> {
         ports: "8080".into(),
         action: "test".into(),
     });
-    assert!(Capture::linux_namespace(temp.clone(), std::process::id()).is_err());
+    assert!(namespace::capture(temp.clone(), std::process::id()).is_err());
     let (ready, resident) = tokio::sync::oneshot::channel();
     let (go, start) = std::sync::mpsc::channel();
     let (done, result) = tokio::sync::oneshot::channel();
@@ -213,7 +242,7 @@ async fn round_trip(core: Core) -> anyhow::Result<()> {
             1
         );
     });
-    let capture = Capture::linux_namespace(temp.clone(), resident.await?)?;
+    let capture = namespace::capture(temp.clone(), resident.await?)?;
     let mut server = Server::new(temp.join("config.json"), capture)?;
     server.commit(config).await?;
     server.start().await?;

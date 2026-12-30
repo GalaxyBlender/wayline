@@ -18,10 +18,6 @@ struct Args {
     #[cfg(target_os = "linux")]
     #[arg(long)]
     helper: Option<PathBuf>,
-    /// Route an isolated, loopback-only network namespace identified by a resident PID.
-    #[cfg(target_os = "linux")]
-    #[arg(long, conflicts_with_all = ["helper", "capture"])]
-    tun_netns_pid: Option<u32>,
     /// The Mach service of the network extension
     #[cfg(target_os = "macos")]
     #[arg(long)]
@@ -58,13 +54,9 @@ async fn main() -> Result<()> {
     let runtime = local::runtime(instance)?;
     let mode = args.capture.map(|m| matches!(m, Mode::Tun));
     #[cfg(target_os = "linux")]
-    let capture = match args.tun_netns_pid {
-        Some(pid) => Capture::linux_namespace(runtime, pid)?,
-        None => {
-            let mode = mode.or_else(|| args.helper.is_some().then_some(false));
-            Capture::new(Backend::new(args.helper, args.instance.is_some()), runtime)
-                .force_mode(mode)
-        }
+    let capture = {
+        let mode = mode.or_else(|| args.helper.is_some().then_some(false));
+        Capture::new(Backend::new(args.helper, args.instance.is_some()), runtime).force_mode(mode)
     };
     #[cfg(target_os = "macos")]
     let capture = {
@@ -129,4 +121,12 @@ async fn input_closed() {
         let _ = closed.send(());
     });
     let _ = wait.await;
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn service_accepts_system_tun_but_no_namespace_target() {
+    let args = Args::try_parse_from(["waylined", "--capture", "tun"]).unwrap();
+    assert!(matches!(args.capture, Some(Mode::Tun)));
+    assert!(Args::try_parse_from(["waylined", "--tun-netns-pid", "123"]).is_err());
 }

@@ -71,7 +71,7 @@ The service and native capture check each other's version. If they differ, the s
 
 ### System TUN
 
-`Config.tun` selects system TUN (`true`), native capture (`false`) or the platform default (absent). Linux defaults to native capture, Windows and macOS to TUN. The service accepts changes only while stopped. `--capture native|tun` fixes the choice for one service. The mobile and namespace hosts supply their own packet devices.
+`Config.tun` selects system TUN (`true`), native capture (`false`) or the platform default (absent). Linux defaults to native capture, Windows and macOS to TUN. The service accepts changes only while stopped. `--capture native|tun` fixes the choice for one service. Desktop TUN always uses the system helper. Mobile VPN hosts supply their own packet devices.
 
 Before authorization, `waylined` selects the default uplink, finds upstream DNS and prepares both dialers with an interface binding. The same binding applies to direct TCP, UDP, DNS, probes and downloads. Every two seconds the service checks the uplink, refreshes DNS and rebuilds dialers if the interface changed. Losing a usable uplink or failing to prepare its dialers stops capture. The service restores the ordinary dialers after stop or startup failure.
 
@@ -85,7 +85,7 @@ The tunnel can carry other users' traffic. An authorized UID can exchange raw IP
 
 ### Linux
 
-The optional [namespace TUN](development.md#isolated-linux-tun) covers applications in a separate network namespace. Only a short-lived setup thread enters that namespace. Closing the nonpersistent device removes its routes. Applications there lose their default route when capture stops. The following sections describe the default native backend.
+The [isolated Linux test](development.md#isolated-linux-tun) supplies a device to the same packet stack. Its namespace setup code is compiled only into the service library's test executable.
 
 The login switches read systemd's enabled units. The user manager starts `waylined.service`, and the system manager starts the account's capture helper after `user@<uid>.service`. The optional `wayline-routing.service` runs once per login. It waits for both sockets without prompting for authorization or holding up the login target. Changing these settings leaves active connections alone.
 
@@ -166,5 +166,5 @@ echo '{"v":1,"op":"summary"}' | wayline-ctl request
 - A failed request returns an English `error` and a stable `code`. Clients translate the code. `libs/policy/src/error.rs` lists the service codes. For an incompatible core, `unsupported_proxy` includes `conflicts` with a profile/node ID, core and field. A complete but invalid request on the private mobile stream gets an error reply. Truncated frames and transport failures end the session.
 - Replies never contain proxy credentials or subscription links, except when you check a link that you just entered.
 - The service keeps the HTTPS resolver URL with the dialers. A custom path, query, fragment or user information makes the URL private. A snapshot then returns `url_withheld: true` and an empty URL. A DNS edit can send `keep_url: true` with an empty URL to preserve it.
-- `managed_dns` means the backend can process DNS packets it captures on port 53. `native_dns` reports active system resolver integration. The isolated Linux namespace supplies its own DNS.
+- `managed_dns` means the backend can process DNS packets it captures on port 53. `native_dns` reports active system resolver integration.
 - `capture_backend` reports the effective mode; `capture_selectable` indicates whether the desktop can change it while stopped. Use `{"type":"capture_mode","tun":true}` in an `apply` request to select system TUN.

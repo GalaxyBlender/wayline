@@ -117,7 +117,7 @@ For closed, failed, and blocked connections, open **Settings → Diagnostics →
 
 **Block** rules don't apply while routing is paused or stopped.
 
-TUN has only **Stop routing**. This closes the device and releases the tunnel routes and resolver settings. In the separate Linux namespace mode, isolated applications then lose their default routes.
+TUN has only **Stop routing**. This closes the device and releases the tunnel routes and resolver settings.
 
 ## Localhost connections
 

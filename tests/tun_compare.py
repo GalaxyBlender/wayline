@@ -1,7 +1,7 @@
 """Compare WayLine's two SOCKS5 dialers inside disposable Linux networks.
 
 Python 3.12+, util-linux, iproute2 and /dev/net/tun. Run without sudo.
-The outer namespace contains the daemon and a loopback-only SOCKS peer.
+The outer namespace contains the Rust test service and a loopback-only SOCKS peer.
 The application creates a second network with no path except WayLine.
 """
 
@@ -21,6 +21,37 @@ ADDRESS = b"\x01\xc0\x00\x02\x02\x1f\x90"
 BLOCK = bytes(range(256)) * 256
 ECHOES = 100
 BURST = 64
+SERVICE_TEST = "capture::tunnel::linux::tests::comparison_service"
+
+
+def build_service_test():
+    # Resolve Cargo's hashed test executable before entering the offline sandbox.
+    build = subprocess.run(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "--release",
+            "-p",
+            "wayline-service",
+            "--lib",
+            "--no-run",
+            "--message-format=json-render-diagnostics",
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        stdout=subprocess.PIPE,
+        text=True,
+        check=True,
+    )
+    (binary,) = (
+        event["executable"]
+        for event in map(json.loads, build.stdout.splitlines())
+        if event["reason"] == "compiler-artifact"
+        and event["target"]["name"] == "wayline_service"
+        and event["profile"]["test"]
+        and event["executable"]
+    )
+    return binary
 
 
 def namespaces(pid="self"):
@@ -221,31 +252,35 @@ def run(args, core):
                 "application shares the daemon network",
             )
             service = [
-                args.daemon,
-                "--instance",
-                "bench",
-                "--attached",
-                "--config",
-                temp + "/config.json",
-                "--tun-netns-pid",
-                str(app.pid),
+                args.service_test,
+                "--ignored",
+                "--exact",
+                SERVICE_TEST,
+                "--nocapture",
             ]
-            env = dict(os.environ, XDG_RUNTIME_DIR=temp, RUST_LOG="info")
+            env = dict(
+                os.environ, XDG_RUNTIME_DIR=temp, WAYLINE_TEST_APP_PID=str(app.pid)
+            )
             with subprocess.Popen(
                 service, env=env, stderr=subprocess.STDOUT, **pipes
             ) as daemon:
                 for line in daemon.stdout:
-                    if "service ready" in line:
+                    if "comparison service ready" in line:
                         break
                     print(line, file=sys.stderr, end="")
                 else:
                     raise RuntimeError("daemon failed to start")
-                return trial(args, core, Path(temp), app, daemon, listener)
+                try:
+                    result = trial(args, core, Path(temp), app, daemon, listener)
+                finally:
+                    daemon.stdin.close()
+                require(daemon.wait(timeout=10) == 0, "test service failed")
+                return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--daemon", default="target/release/waylined")
+    parser.add_argument("--service-test", help=argparse.SUPPRESS)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--mib", type=int, default=64)
     parser.add_argument("--app", action="store_true", help=argparse.SUPPRESS)
@@ -265,6 +300,8 @@ def main():
                 "--net",
                 sys.executable,
                 __file__,
+                "--service-test",
+                build_service_test(),
                 "--parent-ns",
                 *map(str, namespaces()),
                 *sys.argv[1:],

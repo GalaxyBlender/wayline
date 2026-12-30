@@ -1,107 +1,12 @@
-use super::{Lookup, Owner, Query};
-use anyhow::{Context, Result, ensure};
+use super::{Owner, Query};
 use std::{
     collections::HashMap,
-    fs::{self, File},
+    fs,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
-    os::{
-        fd::AsRawFd,
-        unix::fs::{FileTypeExt, MetadataExt},
-    },
+    os::unix::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
-    process::Command,
-    sync::Arc,
-    thread,
 };
-use wayline_concord::tunnel::{Prefix, TunDevice, TunOptions};
 use wayline_policy::Protocol;
-
-impl crate::Capture {
-    /// Only the short-lived device setup thread enters the application
-    /// namespace. Every service socket stays on the original network.
-    pub fn linux_namespace(runtime: PathBuf, pid: u32) -> Result<Self> {
-        let root = PathBuf::from(format!("/proc/{pid}"));
-        let namespace = File::open(root.join("ns/net"))?;
-        let inode = namespace.metadata()?.ino();
-        ensure!(
-            inode != fs::metadata("/proc/self/ns/net")?.ino(),
-            "Refusing to capture the service network"
-        );
-        let resident = move || fs::metadata(root.join("ns/net")).is_ok_and(|m| m.ino() == inode);
-        let alive = resident.clone();
-        let net = PathBuf::from(format!("/proc/{pid}/net"));
-        let owners = Lookup {
-            limit: 32,
-            recheck_owner: false,
-            resolve: Box::new(move |queries| {
-                if resident() {
-                    let owners = lookup(&net, queries);
-                    if resident() {
-                        return owners;
-                    }
-                }
-                queries.iter().map(|_| None).collect()
-            }),
-        };
-        Ok(Self::packet_source(
-            runtime,
-            move || {
-                ensure!(alive(), "Application namespace no longer available");
-                let handle = tokio::runtime::Handle::current();
-                thread::scope(|scope| {
-                    scope
-                        .spawn(|| open_in_namespace(&namespace, inode, handle))
-                        .join()
-                        .ok()
-                        .context("TUN setup thread failed")?
-                })
-            },
-            1500,
-            Some(Arc::new(owners)),
-        ))
-    }
-}
-
-fn open_in_namespace(
-    namespace: &File,
-    inode: u64,
-    handle: tokio::runtime::Handle,
-) -> Result<TunDevice> {
-    // SAFETY: namespace is pinned by an open file, the flag restricts
-    // its type, and this dedicated thread exits after setup.
-    if unsafe { libc::setns(namespace.as_raw_fd(), libc::CLONE_NEWNET) } != 0 {
-        return Err(std::io::Error::last_os_error().into());
-    }
-    ensure!(
-        fs::metadata("/proc/thread-self/ns/net")?.ino() == inode,
-        "Network namespace mismatch"
-    );
-    let devices = fs::read_to_string("/proc/thread-self/net/dev")?;
-    let mut links = devices.lines().skip(2);
-    ensure!(
-        links
-            .next()
-            .is_some_and(|row| row.trim_start().starts_with("lo:"))
-            && links.next().is_none(),
-        "Expected a loopback-only application namespace"
-    );
-    let _entered = handle.enter();
-    let tun = TunDevice::create(&TunOptions {
-        mtu: 1500,
-        inet4_address: vec![Prefix::parse("10.73.0.1/30").unwrap()],
-        inet6_address: vec![Prefix::parse("fd73::1/126").unwrap()],
-        ..TunOptions::default()
-    })?;
-    // Both routes are tied to the nonpersistent device. A partial setup
-    // failure or worker exit removes them by closing it.
-    for family in ["-4", "-6"] {
-        let status = Command::new("ip")
-            .args([family, "route", "add", "default", "dev", tun.name()])
-            .status()?;
-        ensure!(status.success(), "Could not add {family} application route");
-    }
-    Ok(tun)
-}
 
 // procfs stores IPv6 as four native-endian words, and ports in host order.
 fn endpoint(text: &str) -> Option<SocketAddr> {

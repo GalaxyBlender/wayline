@@ -1,4 +1,4 @@
-//! Shared packet ingress. The host supplies an already isolated device and a
+//! Shared packet ingress. The host supplies a configured device and a
 //! socket owner provider. This module never writes routes or system DNS.
 use super::{
     Identity, MAX_FLOWS,
